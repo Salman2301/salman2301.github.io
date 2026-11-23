@@ -10,13 +10,14 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const [server, workerDir] = process.argv.slice(2);
 const PORT = 8860 + Math.floor(Math.random() * 30);
 const BASE = `http://127.0.0.1:${PORT}`;
 const TOKEN = 'cloud-test-token';
-const WRANGLER = join(workerDir, 'node_modules/.bin/wrangler');
+// Absolute: wrangler runs with cwd set to the worker folder.
+const WRANGLER = join(resolve(workerDir), 'node_modules/.bin/wrangler');
 
 let fail = 0;
 const check = (name, ok, info = '') => {
