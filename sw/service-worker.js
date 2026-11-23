@@ -2,7 +2,7 @@
 /**
  * The service worker: makes the site installable and lets it open offline.
  *
- * The build (vite.config.ts, servicePlugin) fills in VERSION and PRECACHE
+ * The build (vite.config.ts, serviceWorker()) fills in VERSION and PRECACHE
  * (every built file) and writes this as /sw.js. Not used in `vite dev`.
  *
  * - the page itself: network first, the cached copy when offline

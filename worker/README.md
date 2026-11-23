@@ -45,7 +45,7 @@ in the revision list.
 ```bash
 cd worker
 npm install
-npx wrangler login                      # already done on this machine
+npx wrangler login
 npx wrangler d1 create s2301            # copy database_id into wrangler.jsonc
 npx wrangler d1 migrations apply s2301 --remote
 openssl rand -base64 32 > ~/.s2301-cloud-token
@@ -61,13 +61,14 @@ preview on (4317). Add another origin there if you run the site elsewhere.
 
 ```bash
 cd worker
+cp .dev.vars.example .dev.vars          # the local SYNC_TOKEN
 npm run db:local                        # apply migrations to the local D1
-SYNC_TOKEN=dev npm run dev              # http://127.0.0.1:8787
+npm run dev                             # http://127.0.0.1:8787
 npm test                                # API tests against wrangler dev
 npm run check                           # wrangler types + tsc
 ```
 
-`.dev.vars` holds the local token (gitignored). `npm test` starts its own
+`.dev.vars` holds the local token (gitignored); `.dev.vars.example` names it with a placeholder, and `npm run check` generates the types from that file, so it works on a fresh clone. `npm test` starts its own
 `wrangler dev` on a random port with a throwaway D1 in a temp folder, so it
 never touches the deployed database.
 
