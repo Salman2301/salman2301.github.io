@@ -247,7 +247,7 @@ The address is `http://127.0.0.1:8787/mcp`. `--file` also takes the `salman2301-
 | calendar | `list_reminders` |
 
 - The server reads the file, makes the change, and writes it back. The site loads the change when you come back to its tab, unless it has unsaved changes of its own; then `sync pull` or `sync push` decides.
-- Nothing leaves your computer. The server listens on localhost only and refuses requests from web pages.
+- With `--file`, nothing leaves your computer; with `--cloud`, it talks only to the sync server you name. Over HTTP it listens on `127.0.0.1` only and refuses requests from web pages (any non-local `Origin`).
 - Undo (`undo_delete`) lasts until the server stops.
 
 ### Backups
@@ -278,16 +278,71 @@ Spaces group tasks, notes and reminders (`space new Work`, `space Work`, or the 
 | `reset` / `reset --all` | the classic layout / clear everything (high scores stay) |
 | `issue` | report a problem on GitHub, with your browser filled in |
 
+## Architecture
+
+Three deployables share one data format: the workspace document (`salman2301-workspace.json`, format `salman2301-workspace` v1), a JSON snapshot of the app's `localStorage` keys.
+
+```mermaid
+flowchart LR
+  subgraph Browser["Browser / installed PWA"]
+    UI["Svelte app<br/>src/"] <--> LS[("localStorage<br/>s2301:*")]
+    SW["Service worker<br/>sw/"] -. offline cache .- UI
+    UI -- WebMCP tools --> Agent1["In-browser agent"]
+  end
+  UI <-- "sync folder<br/>(File System Access)" --> File[("salman2301-workspace.json<br/>in a synced folder")]
+  UI <-- "sync cloud<br/>GET/PUT /v1/workspace<br/>Bearer token" --> Worker["Cloudflare Worker<br/>worker/"]
+  Worker <--> D1[("D1: workspace + revisions<br/>worker/migrations")]
+  MCP["MCP server<br/>mcp/server.mjs"] -- "--file" --> File
+  MCP -- "--cloud" --> Worker
+  Agent2["Claude Code / any MCP client"] -- "stdio or HTTP on 127.0.0.1" --> MCP
+```
+
+- **Frontend (`src/`, Svelte 3 + TypeScript, Vite).** A tiling pane tree. Widgets, games, commands and overlays register themselves through `import.meta.glob` in `src/lib/core/registry.ts`, so features never edit a central list. All state lives in `localStorage` under an `s2301:` prefix (`src/lib/core/storage.ts`). The same task and note logic is exposed as WebMCP tools (`src/lib/core/agent-tools.ts`, `webmcp.ts`).
+- **Service worker (`sw/service-worker.js`).** Built only by `yarn build`: a Vite plugin in `vite.config.ts` stamps a version and the full list of built files into it and emits `/sw.js`. The page is network-first, hashed assets cache-first, and third-party streams and embeds bypass it.
+- **Sync Worker (`worker/`, Cloudflare Workers + D1).** Stores the workspace document as-is and never merges it. Every `PUT` is compare-and-set on `baseRev`: a stale write gets `409` with the winning copy, and the user picks `sync pull` or `sync push`. The last 30 revisions are kept. The schema is in `worker/migrations/` (applied with `wrangler d1 migrations apply`).
+- **Auth and phone pairing.** There are two kinds of bearer token. `SYNC_TOKEN` is a Wrangler secret that opens the `default` workspace and is compared in constant time. A browser can also mint its own token (`s2301_` plus 32 random bytes); each one opens its own workspace, keyed by the token's SHA-256, so the token itself is never stored. `MAX_WORKSPACES` caps how many exist. `sync share` shows a QR code of a site link with `#sync=<token>`. The fragment never reaches a server, and the page strips it from the address bar once read. Tokens sit under `sync:` keys, which backups skip.
+- **MCP server (`mcp/`, Node; its only dependency is esbuild, which Vite already brings).** On start it bundles the site's own tool code (`src/lib/core/agent-tools.ts`) with esbuild, swapping browser-only modules for Node stand-ins (`mcp/storage.ts`, `mcp/stubs.ts`). Agents therefore run exactly the logic the UI runs. Each tool call loads the document (from the file, or from the Worker at its current revision), applies the change, and writes it back. In cloud mode, a `409` retries the call on the fresh copy, up to three times.
+
 ## Development
+
+Needs Node 20+ and Yarn 1 (`npx yarn@1` works if your global yarn is newer).
 
 ```sh
 yarn install
-yarn dev        # start the dev server
-yarn run check  # type check
-yarn build      # production build into dist/
+yarn dev        # dev server on http://localhost:5173
+yarn run check  # svelte-check + TypeScript
+yarn build      # production build (with the service worker) into dist/
+yarn serve      # preview dist/
 ```
 
-Pushing to `master` builds the site and deploys it to the `gh-pages` branch.
+### Tests
+
+```sh
+npm --prefix worker install   # once: wrangler for the Worker tests
+yarn test                     # everything below
+npm --prefix worker run check # Worker types + tsc
+npm --prefix worker test      # Worker API tests: wrangler dev on a throwaway local D1
+yarn test:mcp                 # MCP server over stdio on a temp file, then --cloud against a local Worker
+```
+
+None of these touch the deployed Worker or its database. CI (`.github/workflows/ci.yml`) runs the type check, the build and all of the above on every pull request and every push to `master`.
+
+The `mcp/test/browser-*.mjs` scripts are end-to-end checks that drive headless Chrome over CDP against `yarn serve --port 4317`, with a local Worker on 8899 for the cloud ones. Each file explains how to run it. They are not in CI, because they expect Chrome at its macOS path.
+
+### Run the sync Worker and MCP server locally
+
+```sh
+cp worker/.dev.vars.example worker/.dev.vars   # set SYNC_TOKEN to anything
+npm --prefix worker run db:local               # apply migrations to the local D1
+yarn cloud                                     # wrangler dev on http://127.0.0.1:8787
+```
+
+In the site: `sync cloud http://127.0.0.1:8787 <token>`. For an agent, run `node mcp/server.mjs --cloud http://127.0.0.1:8787 --token <token>`, or `--file <folder>` to use a sync folder instead (`--http --port 8788` to serve it over HTTP; the Worker already uses 8787). [`worker/README.md`](worker/README.md) has the full API.
+
+### Deploy
+
+- **Site:** push to `master`. `.github/workflows/deploy.yml` builds and publishes `dist/` to the `gh-pages` branch, which GitHub Pages serves.
+- **Worker:** deployed separately and by hand: `npm --prefix worker run db:remote` (migrations), then `yarn cloud:deploy`. `SYNC_TOKEN` is set once with `npx wrangler secret put SYNC_TOKEN` and never lives in the repo. A push to `master` does not deploy the Worker.
 
 ### Run your own copy
 
