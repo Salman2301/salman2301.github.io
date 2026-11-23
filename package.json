@@ -10,6 +10,8 @@
     "cloud": "npm --prefix worker run dev",
     "cloud:deploy": "npm --prefix worker run deploy",
     "cloud:test": "npm --prefix worker test",
+    "test": "npm --prefix worker run check && npm --prefix worker test && yarn test:mcp",
+    "test:mcp": "node mcp/test/server.test.mjs mcp/server.mjs mcp/.build/test-workspace && node mcp/test/server-cloud.test.mjs mcp/server.mjs worker",
     "format": "prettier --write .",
     "format:watch": "onchange \"**/*\" -- prettier --write --ignore-unknown {{changed}}"
   },
