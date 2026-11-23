@@ -1,0 +1,2 @@
+# Copy to .dev.vars for `wrangler dev`. Names only: never commit a real value.
+SYNC_TOKEN=change-me
