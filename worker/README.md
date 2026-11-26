@@ -106,6 +106,56 @@ and writes on top of that revision. If another device wrote in the meantime,
 the call is retried on the fresh copy (up to three times) instead of
 overwriting it.
 
+## Claude connector
+
+The Worker serves the same tools over MCP itself, at
+**https://s2301-sync.lucky-unit-af42.workers.dev/mcp**, so Claude on the web,
+the desktop app and a phone can use the workspace as a custom connector. No
+computer has to be on.
+
+To add it: in claude.ai, open **Plugins → Add → Add custom connector**, or use
+**Add custom connector** in the phone app. Enter the URL above and any name,
+keep the sign-in settings Claude detects (sign in now, register
+automatically), and click **Add**. Claude then opens this server's sign-in
+page. Enter the workspace's sync token there, or a one-time code:
+
+```bash
+curl -X POST https://s2301-sync.lucky-unit-af42.workers.dev/v1/signin-code \
+  -H "Authorization: Bearer <token>"          # {"code":"ABCD-EFGH","expiresIn":600}
+```
+
+A code works once, for 10 minutes, and opens the same workspace as the token
+that made it, so the token itself never has to be typed into a browser.
+
+How it works:
+
+- `src/mcp.ts` runs the site's own tool code, bundled by
+  `scripts/build-tools.mjs` with the same stand-ins as `mcp/server.mjs`.
+  Wrangler runs that build before `dev` and `deploy`; the output,
+  `src/site-tools.js`, is gitignored.
+- A Worker's clock is UTC, so the bundle gets a `Date` that reads local time in
+  `TIME_ZONE` (`src/zoned-date.ts`, set in `wrangler.jsonc`). "Today" and
+  "09:00" mean the user's day, not UTC's.
+- `src/oauth.ts` is the sign-in: discovery documents under `/.well-known/`,
+  client registration, a sign-in page and the token endpoint, with PKCE.
+  Only Claude's callbacks (claude.ai, claude.com) and loopback addresses for
+  Claude Code can receive a code. Access tokens last an hour and refresh
+  tokens 180 days, and each token opens only its own workspace.
+- Codes and tokens are stored only as SHA-256 hashes, in the `auth` table
+  (`migrations/0002_auth.sql`). To sign Claude out everywhere:
+  `npx wrangler d1 execute s2301 --remote --command "DELETE FROM auth"`.
+- Claude Code can use it too, without the local server:
+  `claude mcp add --transport http s2301 https://s2301-sync.lucky-unit-af42.workers.dev/mcp`.
+  It signs in through the same page. A sync token sent as
+  `Authorization: Bearer <token>` also works on `/mcp`.
+- `undo_delete` is kept in the Worker's memory, so it works right after a
+  delete but may find nothing later. The revision history still has the last
+  30 versions.
+
+`npm test` covers it: `test/mcp.test.mjs` runs the whole sign-in and the
+tools against `wrangler dev`, and `test/zoned-date.test.mjs` checks the
+time-zone `Date` on a UTC clock.
+
 ## Cost and limits
 
 Workers free tier plus D1 free tier is plenty for one user: a few writes per

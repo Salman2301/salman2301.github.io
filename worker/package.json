@@ -7,9 +7,10 @@
     "deploy": "wrangler deploy",
     "types": "wrangler types",
     "check": "wrangler types --check && tsc --noEmit",
-    "test": "node test/api.test.mjs",
+    "test": "node test/api.test.mjs && node test/mcp.test.mjs && TZ=UTC node test/zoned-date.test.mjs",
     "db:local": "wrangler d1 migrations apply s2301 --local",
-    "db:remote": "wrangler d1 migrations apply s2301 --remote"
+    "db:remote": "wrangler d1 migrations apply s2301 --remote",
+    "build": "node scripts/build-tools.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.0",
