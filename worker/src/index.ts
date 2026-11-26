@@ -8,6 +8,7 @@
  *                                409 with the current copy when baseRev is stale
  *   GET  /v1/revisions?limit=20  revision list, newest first
  *   GET  /v1/revisions/:rev      one older revision, to recover from a bad write
+ *   POST /v1/signin-code         a one-time code for the connector's sign-in page
  *
  * Every call but /health needs `Authorization: Bearer <token>`. Two kinds work:
  *
@@ -16,17 +17,23 @@
  *     (32 random bytes): its own workspace, kept under the token's SHA-256,
  *     made on its first write. "sync share" in the site hands it to a phone.
  *     MAX_WORKSPACES caps how many of these the server holds.
+ *
+ * Claude's custom connector uses the rest (see mcp.ts and oauth.ts):
+ *
+ *   POST /mcp                    the workspace tools over MCP; a sync token or
+ *                                an access token from the sign-in below
+ *   GET  /.well-known/...        where and how to sign in
+ *   /oauth/register, /oauth/authorize, /oauth/token
  */
 
-import { countWorkspaces, KEEP, listRevisions, read, readRevision, write } from './store';
+import { json, methodNotAllowed } from './http';
+import { serveMcp } from './mcp';
+import { accessWorkspace, isAccessToken, oauth, signinCode, unauthorized, wellKnown } from './oauth';
+import { countWorkspaces, KEEP, listRevisions, MAX_DOC, MAX_WORKSPACES_DEFAULT, read, readRevision, write } from './store';
+import { bearer, workspaceForToken } from './tokens';
 
-/** A token made by the site: 32 random bytes, base64url. */
-const MADE_TOKEN = /^s2301_[A-Za-z0-9_-]{43}$/;
-const MAX_WORKSPACES_DEFAULT = 20;
 /** Bodies larger than this are refused before they are read. */
 const MAX_BODY = 8 * 1024 * 1024;
-/** The document itself, measured after a normal parse. */
-const MAX_DOC = 6 * 1024 * 1024;
 const MAX_DEVICE = 64;
 const REVISIONS_DEFAULT = 20;
 
@@ -35,16 +42,31 @@ export default {
     const url = new URL(request.url);
     const headers = cors(request.headers.get('Origin'), env);
 
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
-
     try {
+      // Sign-in for Claude's connector answers anyone, before the token check.
+      if (url.pathname.startsWith('/.well-known/')) return wellKnown(url) ?? json({ error: 'not found' }, 404, headers);
+      if (url.pathname.startsWith('/oauth/')) return await oauth(request, env, url);
+
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
       if (url.pathname === '/health') return json({ ok: true, time: Date.now() }, 200, headers);
 
-      const ID = await workspaceFor(request, env);
+      if (url.pathname === '/mcp') {
+        const token = bearer(request);
+        const workspace = !token ? null : isAccessToken(token) ? await accessWorkspace(env, token) : await workspaceForToken(token, env);
+        if (!workspace) return unauthorized(url, !!token, headers);
+        return await serveMcp(request, env, workspace, headers);
+      }
+
+      const ID = await workspaceForToken(bearer(request), env);
       if (!ID) return json({ error: 'unauthorized' }, 401, headers);
 
+      if (url.pathname === '/v1/signin-code') {
+        if (request.method !== 'POST') return methodNotAllowed('POST, OPTIONS', headers);
+        return await signinCode(env, ID);
+      }
+
       if (url.pathname === '/' || url.pathname === '') {
-        return json({ name: 's2301-sync', ok: true, endpoints: ['/v1/workspace', '/v1/revisions'] }, 200, headers);
+        return json({ name: 's2301-sync', ok: true, endpoints: ['/v1/workspace', '/v1/revisions', '/v1/signin-code', '/mcp'] }, 200, headers);
       }
 
       if (url.pathname === '/v1/workspace') {
@@ -168,51 +190,18 @@ function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.trunc(n)));
 }
 
-/**
- * The workspace a request's token opens, or null. SYNC_TOKEN (checked in
- * constant time) opens "default"; a made token opens "k_" + its SHA-256, so
- * the token itself is never stored.
- */
-async function workspaceFor(request: Request, env: Env): Promise<string | null> {
-  const header = request.headers.get('Authorization') ?? '';
-  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  if (!token) return null;
-  const enc = new TextEncoder();
-  const secret = env.SYNC_TOKEN ?? '';
-  if (secret) {
-    const a = enc.encode(token);
-    const b = enc.encode(secret);
-    if (a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b)) return 'default';
-  }
-  if (!MADE_TOKEN.test(token)) return null;
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(token)));
-  return 'k_' + Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 function cors(origin: string | null, env: Env): Headers {
   const headers = new Headers({ 'Cache-Control': 'no-store', Vary: 'Origin' });
   const allowed = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (origin && allowed.includes(origin)) {
     headers.set('Access-Control-Allow-Origin', origin);
-    headers.set('Access-Control-Allow-Methods', 'GET, PUT, OPTIONS');
+    headers.set('Access-Control-Allow-Methods', 'GET, PUT, POST, OPTIONS');
     headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
     headers.set('Access-Control-Max-Age', '86400');
   }
   return headers;
 }
 
-function json(body: unknown, status: number, headers: Headers): Response {
-  const out = new Headers(headers);
-  out.set('Content-Type', 'application/json; charset=utf-8');
-  return new Response(JSON.stringify(body), { status, headers: out });
-}
-
 function tooLarge(headers: Headers): Response {
   return json({ error: 'too large', limit: MAX_BODY }, 413, headers);
-}
-
-function methodNotAllowed(allow: string, headers: Headers): Response {
-  const out = new Headers(headers);
-  out.set('Allow', allow);
-  return json({ error: 'method not allowed' }, 405, out);
 }

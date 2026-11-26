@@ -5,6 +5,10 @@
 
 /** Revisions kept per workspace. Older ones are deleted on write. */
 export const KEEP = 30;
+/** The largest document stored, measured as JSON text. */
+export const MAX_DOC = 6 * 1024 * 1024;
+/** Workspaces of made tokens the server holds, unless MAX_WORKSPACES says otherwise. */
+export const MAX_WORKSPACES_DEFAULT = 20;
 
 export interface WorkspaceRow {
   id: string;

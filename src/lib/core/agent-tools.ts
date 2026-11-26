@@ -55,11 +55,25 @@ export interface WebTool {
  * Things an agent removed, so `undo_delete` can put them back. Kept in memory
  * for this visit: a reload empties it.
  */
-const trash: { what: string; restore: () => void }[] = [];
+export interface Trashed {
+  what: string;
+  restore: () => void;
+}
+const trash: Trashed[] = [];
 function binned(what: string, restore: () => void) {
   trash.push({ what, restore });
   if (trash.length > 30) trash.shift();
 }
+
+/**
+ * The undo list itself, for a server that holds several workspaces in one
+ * process (the sync server's /mcp): it gives each workspace its own list
+ * around a tool call, so undo never restores into the wrong one.
+ */
+export const trashBin = {
+  take: (): Trashed[] => trash.splice(0, trash.length),
+  put: (items: Trashed[]) => void trash.splice(0, trash.length, ...items),
+};
 
 /**
  * The parts that differ between the browser and the local server. webmcp.ts
