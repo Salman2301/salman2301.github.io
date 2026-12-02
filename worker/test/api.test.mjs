@@ -224,4 +224,54 @@ async function run() {
   check('a third is refused: the server is full', res.status === 403, res.status);
   res = await a('/v1/workspace', { method: 'PUT', body: text(workspace(4), { baseRev: 1 }) });
   check('existing made workspaces still take writes when full', res.status === 200 && (await res.json()).rev === 2, res.status);
+
+  /* files for notes, in R2 */
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+  res = await fetch(`${BASE}/v1/files?name=a.png`, { method: 'PUT', body: png });
+  check('uploading needs a token', res.status === 401, res.status);
+  res = await as('s2301_' + 'D'.repeat(43))('/v1/files?name=a.png', { method: 'PUT', body: png, headers: { 'Content-Type': 'image/png' } });
+  check('a made token with no workspace cannot store files', res.status === 403, res.status);
+
+  res = await call('/v1/files?name=' + encodeURIComponent('../My photo.png'), { method: 'PUT', body: png, headers: { 'Content-Type': 'application/octet-stream' } });
+  const up = await res.json();
+  check('a file uploads', res.status === 201 && /^[A-Za-z0-9_-]{22}$/.test(up.id) && up.size === png.length, JSON.stringify(up));
+  check('its name loses the path and its type comes from the extension', up.name === 'My photo.png' && up.type === 'image/png', JSON.stringify(up));
+  check('it has a public address on this server', up.url === `${BASE}/f/${up.id}/My%20photo.png`, up.url);
+
+  res = await fetch(up.url);
+  const got = new Uint8Array(await res.arrayBuffer());
+  check('the address serves the bytes without a token', res.status === 200 && got.length === png.length && got[0] === 137, res.status);
+  check('as an image, shown in place', res.headers.get('Content-Type') === 'image/png' && res.headers.get('Content-Disposition')?.startsWith('inline'), res.headers.get('Content-Disposition'));
+  check('sandboxed and never sniffed', /sandbox/.test(res.headers.get('Content-Security-Policy') ?? '') && res.headers.get('X-Content-Type-Options') === 'nosniff');
+  check('cached for good', /immutable/.test(res.headers.get('Cache-Control') ?? ''));
+
+  res = await fetch(up.url, { headers: { Range: 'bytes=2-5' } });
+  const part = new Uint8Array(await res.arrayBuffer());
+  check('a range request gets those bytes (video seeking)', res.status === 206 && part.length === 4 && part[0] === 78 && res.headers.get('Content-Range') === `bytes 2-5/${png.length}`, res.status);
+
+  res = await call('/v1/files?name=page.html', { method: 'PUT', body: '<script>alert(1)</script>', headers: { 'Content-Type': 'text/html' } });
+  const page = await res.json();
+  res = await fetch(page.url);
+  check('a web page is sent as a download, never shown', res.headers.get('Content-Disposition')?.startsWith('attachment'), res.headers.get('Content-Disposition'));
+
+  res = await fetch(`${BASE}/f/AAAAAAAAAAAAAAAAAAAAAA/x.png`);
+  check('an unknown id is 404', res.status === 404, res.status);
+  res = await fetch(`${BASE}/f/not-an-id/x.png`);
+  check('a malformed id is 404', res.status === 404, res.status);
+
+  res = await call('/v1/files');
+  body = await res.json();
+  check('the list shows this workspace\'s files and its use', res.ok && body.files.length === 2 && body.used === png.length + 25 && body.quota > 0, JSON.stringify(body).slice(0, 300));
+  res = await a('/v1/files');
+  check('another workspace sees none of them', (await res.json()).files.length === 0);
+  res = await a(`/v1/files/${up.id}`, { method: 'DELETE' });
+  check('and cannot delete them', res.status === 404, res.status);
+
+  res = await call('/v1/files?name=empty.txt', { method: 'PUT', body: '' });
+  check('an empty file is refused', res.status === 400, res.status);
+
+  res = await call(`/v1/files/${up.id}`, { method: 'DELETE' });
+  check('the owner deletes a file', res.status === 200, res.status);
+  res = await fetch(up.url);
+  check('and its address is gone', res.status === 404, res.status);
 }

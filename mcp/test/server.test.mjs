@@ -21,7 +21,7 @@ check('initialize echoes the protocol version and has instructions', m.result?.p
 m = await c.rpc('initialize', { protocolVersion: '1999-01-01' }); check('unknown version gets the newest', m.result?.protocolVersion === '2025-11-25');
 m = await c.rpc('ping'); check('ping', m.result && !m.error);
 m = await c.rpc('tools/list'); const tools = m.result.tools;
-check('26 tools, each with a schema and hints', tools.length === 26 && tools.every((t) => t.inputSchema?.type === 'object' && t.description && typeof t.annotations.readOnlyHint === 'boolean'), tools.length);
+check('27 tools, each with a schema and hints', tools.length === 27 && tools.every((t) => t.inputSchema?.type === 'object' && t.description && typeof t.annotations.readOnlyHint === 'boolean'), tools.length);
 check('delete tools are marked destructive, reads read-only', tools.find((t) => t.name === 'delete_task').annotations.destructiveHint && tools.find((t) => t.name === 'list_tasks').annotations.readOnlyHint && !tools.find((t) => t.name === 'add_task').annotations.readOnlyHint);
 check('no page-only tools', !tools.some((t) => ['open_pane', 'control_music', 'run_command', 'set_theme'].includes(t.name)));
 m = await c.rpc('nope/method'); check('unknown method is an error', m.error?.code === -32601);
@@ -37,6 +37,12 @@ check('the file has the new tasks, numbered on from the old ones', d.data['tasks
 check('keys the tools do not know are kept, nothing extra is added', JSON.stringify(d.data['workspace:v1']) === '{"keep":"me"}' && d.data['theme:mode'] === 'dark' && Object.keys(d.data).sort().join() === 'notes:list,tasks:list,tasks:seq,theme:mode,workspace:v1', Object.keys(d.data).sort().join());
 check('the file is still a backup the site accepts', d.format === 'salman2301-workspace' && d.version === 1);
 r = await c.call('edit_note', { note: 'Ideas', find: '- [ ] one', replace: '- [x] one' }); check('edit_note', r.ok?.replaced === 1 && /\[x\] one/.test(disk().data['notes:list'][0].body), JSON.stringify(r));
+r = await c.call('comment_note', { note: 'Ideas', quote: '[x] one', text: 'done already?' }); check('comment_note adds a comment by an agent', r.ok?.added?.id && disk().data['notes:list'][0].comments?.[0]?.by === 'agent', JSON.stringify(r));
+const cid = r.ok?.added?.id;
+r = await c.call('comment_note', { note: 'Ideas', quote: 'not in it', text: 'x' }); check('comment_note refuses a passage not in the note', /not in the note/.test(r.err ?? ''), JSON.stringify(r));
+r = await c.call('read_note', { note: 'Ideas' }); check('read_note lists the comments', r.ok?.comments?.[0]?.text === 'done already?' && !r.ok.comments[0].resolved, JSON.stringify(r));
+r = await c.call('comment_note', { note: 'Ideas', comment: cid, action: 'resolve' }); check('comment_note resolves', r.ok?.resolved && disk().data['notes:list'][0].comments[0].resolved > 0, JSON.stringify(r));
+r = await c.call('comment_note', { note: 'Ideas', comment: cid, action: 'delete' }); check('comment_note deletes', r.ok?.deleted && !disk().data['notes:list'][0].comments, JSON.stringify(r));
 r = await c.call('update_note', { note: 'Ideas', body: '- three', mode: 'append' }); check('append to a note', /two\n\n- three$/.test(disk().data['notes:list'][0].body), JSON.stringify(disk().data['notes:list'][0].body));
 r = await c.call('create_note', { body: '# Trip\n\nLeave on [@date: 2026-11-20]' }); r = await c.call('list_reminders', { from: '2026-11-01', to: '2026-12-31' });
 check('list_reminders sees task dates and note dates', r.ok?.reminders?.some((x) => x.kind === 'note' && x.day === '2026-11-20') && r.ok.reminders.some((x) => /Pay rent/.test(x.what)), JSON.stringify(r));

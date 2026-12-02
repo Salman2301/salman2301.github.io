@@ -63,6 +63,11 @@ const patch = (p: Partial<SyncState>) => syncState.update((s) => ({ ...s, ...p }
 /** A folder picked before `kind` existed is still a folder. */
 const kindOf = (s: SyncState): '' | 'folder' | 'cloud' => (s.kind ? s.kind : s.folder ? 'folder' : '');
 
+/** The server and token, when this browser syncs with a server (files in notes need one). */
+export function cloudTarget(s: SyncState = get(syncState)): { url: string; token: string } | null {
+  return kindOf(s) === 'cloud' && s.url && s.token ? { url: s.url, token: s.token } : null;
+}
+
 /** Whether anything is set up. */
 export const connected = (s: SyncState = get(syncState)) => (kindOf(s) === 'cloud' ? !!(s.url && s.token) : !!s.folder);
 

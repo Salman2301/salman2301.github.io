@@ -105,3 +105,30 @@ export async function write(url: string, token: string, baseRev: number, doc: Ba
   if (typeof body.rev !== 'number' || typeof body.updatedAt !== 'number') throw new CloudError('the server did not confirm the write');
   return { rev: body.rev, updatedAt: body.updatedAt };
 }
+
+/* ------------------------------------------------------------------ files */
+
+/** The largest file the server stores. */
+export const MAX_FILE = 95 * 1024 * 1024;
+
+export interface StoredFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** Public address of the file: anyone with it can open it, like a Notion file link. */
+  url: string;
+}
+
+/** Store a file (an image or attachment for a note) on the server. */
+export async function uploadFile(url: string, token: string, file: File): Promise<StoredFile> {
+  if (file.size > MAX_FILE) throw new CloudError(`${file.name} is larger than ${MAX_FILE / 1048576} MB`);
+  const res = await call(url, token, `/v1/files?name=${encodeURIComponent(file.name || 'file')}`, {
+    method: 'PUT',
+    body: file,
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+  });
+  const body = (await res.json().catch(() => ({}))) as Partial<StoredFile> & { error?: string };
+  if (!res.ok || !body.url) throw new CloudError(body.error ?? `the server answered ${res.status}`);
+  return body as StoredFile;
+}

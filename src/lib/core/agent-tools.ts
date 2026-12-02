@@ -1,5 +1,5 @@
 import { get } from 'svelte/store';
-import { createNote, deleteNote, moveNote, noteSpace, notes, setArchived, sortNotes, titleOf, togglePin, updateNote, type Note } from '../widgets/notes/store';
+import { addComment, createNote, deleteComment, deleteNote, resolveComment, moveNote, noteSpace, notes, setArchived, sortNotes, titleOf, togglePin, updateNote, type Note } from '../widgets/notes/store';
 import { snapshot } from './backup';
 import { resolveDateWord, ymd } from './dates';
 import { reminders } from './reminders';
@@ -213,7 +213,25 @@ function noteOut(n: Note, withBody = false) {
   if (n.archived) out.archived = true;
   const task = get(tasks).find((t) => t.noteId === n.id);
   if (task) out.task = task.no;
-  if (withBody) out.body = n.body;
+  const all = get(notes);
+  const parent = n.parentId ? all.find((x) => x.id === n.parentId) : undefined;
+  if (parent) out.parent = { id: parent.id, title: titleOf(parent) };
+  if (withBody) {
+    const kids = sortNotes(all.filter((x) => x.parentId === n.id));
+    if (kids.length) out.subPages = kids.map((x) => ({ id: x.id, title: titleOf(x) }));
+    out.body = n.body;
+    if (n.comments?.length) {
+      out.comments = n.comments.map((c) => ({
+        id: c.id,
+        quote: c.quote,
+        text: c.text,
+        at: new Date(c.at).toISOString(),
+        ...(c.by ? { by: c.by } : {}),
+        ...(c.resolved ? { resolved: true } : {}),
+        ...(n.body.includes(c.quote) ? {} : { detached: true }),
+      }));
+    }
+  }
   return out;
 }
 /* ------------------------------------------------------------------ tools */
@@ -475,7 +493,7 @@ export const DATA_TOOLS: WebTool[] = [
   {
     name: 'read_note',
     title: 'Read a note',
-    description: 'Get the full markdown text of one note, by id or title.',
+    description: 'Get the full markdown text of one note, by id or title, with its sub-pages and the comments on it. ==text== in the text is a highlight.',
     inputSchema: obj({ note: S('Note id or title.') }, ['note']),
     annotations: { readOnlyHint: true, untrustedContentHint: true },
     execute: (a) => noteOut(findNoteBy(a.note), true),
@@ -483,12 +501,13 @@ export const DATA_TOOLS: WebTool[] = [
   {
     name: 'create_note',
     title: 'Write a new note',
-    description: 'Create a markdown note. Its first line is its title, so start the body with "# Title".',
-    inputSchema: obj({ body: S('The note in markdown.'), space: SPACE }, ['body']),
+    description: 'Create a markdown note. Its first line is its title, so start the body with "# Title". With parent it becomes a sub-page of that note, in its space.',
+    inputSchema: obj({ body: S('The note in markdown.'), space: SPACE, parent: S('Id or title of the note to put it under, as a sub-page.') }, ['body']),
     execute: (a) => {
       const body = typeof a.body === 'string' ? a.body : '';
       if (!body.trim()) fail('body is required');
-      return { created: noteOut(createNote(body, spaceId(a.space))) };
+      const parent = str(a.parent) ? findNoteBy(a.parent) : undefined;
+      return { created: noteOut(createNote(body, spaceId(a.space), parent?.id)) };
     },
   },
   {
@@ -732,6 +751,40 @@ export const DATA_TOOLS: WebTool[] = [
       if (!next.trim()) fail('that would empty the note. Use delete_note to remove it.');
       updateNote(n.id, next);
       return { replaced: count, updated: noteOut(findNoteBy(n.id)) };
+    },
+  },
+  {
+    name: 'comment_note',
+    title: 'Comment on a note',
+    description:
+      'Add a comment on a passage of a note, like a comment in Google Docs: the user sees the passage underlined and the comment beside it. quote must be text that is in the note, copied exactly (a few words to a sentence). Also resolves, reopens or deletes a comment by its id (from read_note). To highlight a passage instead, wrap it in == with edit_note.',
+    inputSchema: obj(
+      {
+        note: S('Note id or title.'),
+        quote: S('The exact passage the comment is about, as it appears in the note.'),
+        text: S('The comment.'),
+        comment: S('Id of an existing comment, to resolve, reopen or delete it.'),
+        action: S('What to do with comment.', { enum: ['resolve', 'reopen', 'delete'] }),
+      },
+      ['note'],
+    ),
+    execute: (a) => {
+      const n = findNoteBy(a.note);
+      if (str(a.comment)) {
+        const c = n.comments?.find((x) => x.id === str(a.comment));
+        if (!c) fail(`no comment ${str(a.comment)} on that note. read_note lists them.`);
+        const action = str(a.action);
+        if (action === 'delete') deleteComment(n.id, c.id);
+        else if (action === 'resolve' || action === 'reopen') resolveComment(n.id, c.id, action === 'resolve');
+        else fail('give action: resolve, reopen or delete');
+        return { [action === 'delete' ? 'deleted' : action === 'resolve' ? 'resolved' : 'reopened']: { id: c.id, quote: c.quote } };
+      }
+      const quote = typeof a.quote === 'string' ? a.quote : '';
+      const text = str(a.text);
+      if (!quote.trim() || !text) fail('give quote and text, or comment and action');
+      if (!n.body.includes(quote)) fail('that passage is not in the note. Read it with read_note and copy the passage exactly.');
+      const c = addComment(n.id, quote, text, 'agent');
+      return { added: { id: c.id, quote: c.quote, text: c.text } };
     },
   },
   {

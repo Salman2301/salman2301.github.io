@@ -3,6 +3,7 @@ import { EditorSelection, StateField, type EditorState, type Extension, type Ran
 import { Decoration, EditorView, keymap, showTooltip, ViewPlugin, WidgetType, type DecorationSet, type Tooltip, type ViewUpdate } from '@codemirror/view';
 import { DETAILS_CLOSE, DETAILS_OPEN, SUMMARY_LINE, toAccordion, toList, type ListKind } from './blocks';
 import { activeLines } from './livePreview';
+import { commentHandler, commentOnSelection, toggleHighlight } from './annotations';
 
 /**
  * The notes selection toolbar (bullet / numbered / check list, accordion),
@@ -41,7 +42,9 @@ export function accordionCommand(view: EditorView) {
 
 /* ------------------------------------------------------------- toolbar */
 
-const TOOLS: { label: string; title: string; run: (view: EditorView) => boolean }[] = [
+const TOOLS: { label: string; title: string; run: (view: EditorView) => boolean; when?: (view: EditorView) => boolean }[] = [
+  { label: '▮ highlight', title: 'Highlight (Mod+Shift+H)', run: toggleHighlight },
+  { label: '💬 comment', title: 'Comment on this (Mod+Alt+M)', run: commentOnSelection, when: (view) => !!view.state.facet(commentHandler) },
   { label: '• list', title: 'Bullet list (Mod+Shift+8)', run: listCommand('bullet') },
   { label: '1. list', title: 'Numbered list (Mod+Shift+7)', run: listCommand('number') },
   { label: '☐ checklist', title: 'Check list (Mod+Shift+9)', run: listCommand('check') },
@@ -54,6 +57,7 @@ function toolbarDom(view: EditorView): HTMLElement {
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', 'Format selection');
   for (const t of TOOLS) {
+    if (t.when && !t.when(view)) continue;
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = t.label;

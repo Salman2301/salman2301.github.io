@@ -14,6 +14,26 @@ export interface Note {
   order?: number;
   /** When it was archived: archived notes leave the list (the "archived" view shows them) and the calendar. */
   archived?: number;
+  /** The note this one sits under in the sidebar tree (a sub-page); missing means top level. */
+  parentId?: string;
+  /** Comments on passages of the note (Google Docs style), newest last. */
+  comments?: NoteComment[];
+}
+
+/**
+ * A comment on a passage. It is anchored by the passage's text (`quote`):
+ * the first place the note still has that text. When the text is edited
+ * away the comment stays, shown as detached.
+ */
+export interface NoteComment {
+  id: string;
+  quote: string;
+  text: string;
+  at: number;
+  /** Who wrote it: missing for the user, "agent" for an AI agent. */
+  by?: string;
+  /** When it was resolved; resolved comments leave the note's marks. */
+  resolved?: number;
 }
 
 const WELCOME = `# Welcome to notes
@@ -40,6 +60,8 @@ const hello = (name) => \`hello \${name}\`;
 | --- | --- |
 | Tab | indent |
 | Ctrl+B / Ctrl+I | bold / italic |
+| Ctrl+Shift+H | ==highlight== |
+| Ctrl+Alt+M | comment on the selection |
 
 From any terminal: \`notes new <title>\`, \`notes ls\`, \`notes cat 1\`.
 `;
@@ -76,18 +98,86 @@ export function sortNotes(list: Note[]): Note[] {
   }
 }
 
-export function createNote(body = '', spaceId?: string): Note {
+/**
+ * A new note at the top of the list, or, with `parentId`, as the last
+ * sub-page of that note (in the parent's space).
+ */
+export function createNote(body = '', spaceId?: string, parentId?: string): Note {
   const t = Date.now();
-  const first = Math.min(0, ...get(notes).map((n) => n.order ?? 0));
-  const note: Note = { id: makeId(), body, createdAt: t, updatedAt: t, order: first - 1 };
-  if (spaceId && spaceId !== INBOX_ID) note.spaceId = spaceId;
-  notes.update((list) => [note, ...list]);
+  const list = get(notes);
+  const parent = parentId ? list.find((n) => n.id === parentId) : undefined;
+  const kids = parent ? list.filter((n) => n.parentId === parent.id) : [];
+  const order = parent ? Math.max(0, ...kids.map((n) => n.order ?? 0)) + 1 : Math.min(0, ...list.map((n) => n.order ?? 0)) - 1;
+  const note: Note = { id: makeId(), body, createdAt: t, updatedAt: t, order };
+  const space = parent ? parent.spaceId : spaceId && spaceId !== INBOX_ID ? spaceId : undefined;
+  if (space) note.spaceId = space;
+  if (parent) note.parentId = parent.id;
+  notes.update((l) => [note, ...l]);
   return note;
 }
 
-/** Move a note to another space. */
+/* ------------------------------------------------------------ the tree */
+
+/** The ids of every note under `id`, at any depth. */
+export function descendantIds(id: string, list: Note[] = get(notes)): Set<string> {
+  const out = new Set<string>();
+  const walk = (pid: string) => {
+    for (const n of list) if (n.parentId === pid && !out.has(n.id)) (out.add(n.id), walk(n.id));
+  };
+  walk(id);
+  return out;
+}
+
+/** The notes above `id`, top level first. Stops at a loop or a missing parent. */
+export function ancestors(id: string, list: Note[] = get(notes)): Note[] {
+  const byId = new Map(list.map((n) => [n.id, n] as const));
+  const out: Note[] = [];
+  const seen = new Set([id]);
+  let p = byId.get(id)?.parentId;
+  while (p && !seen.has(p) && byId.has(p)) {
+    seen.add(p);
+    out.unshift(byId.get(p)!);
+    p = byId.get(p)!.parentId;
+  }
+  return out;
+}
+
+/**
+ * Put a note under another one (or at the top level with no parent). It
+ * joins the parent's space, and its sub-pages go with it. Refused when the
+ * parent is the note itself or one of its own sub-pages.
+ */
+export function setParent(id: string, parentId?: string): boolean {
+  const list = get(notes);
+  if (parentId && (parentId === id || descendantIds(id, list).has(parentId))) return false;
+  const parent = parentId ? list.find((n) => n.id === parentId) : undefined;
+  if (parentId && !parent) return false;
+  const moving = new Set([id, ...descendantIds(id, list)]);
+  notes.set(
+    list.map((n) => {
+      if (n.id === id) return { ...n, parentId: parent?.id, spaceId: parent ? parent.spaceId : n.spaceId };
+      if (parent && moving.has(n.id)) return { ...n, spaceId: parent.spaceId };
+      return n;
+    }),
+  );
+  return true;
+}
+
+/** Move a note, with its sub-pages, to another space. It leaves its parent if that stays behind. */
 export function moveNote(id: string, spaceId: string) {
-  notes.update((list) => list.map((n) => (n.id === id ? { ...n, spaceId: spaceId === INBOX_ID ? undefined : spaceId } : n)));
+  const space = spaceId === INBOX_ID ? undefined : spaceId;
+  const list = get(notes);
+  const moving = new Set([id, ...descendantIds(id, list)]);
+  const parent = list.find((n) => n.id === list.find((x) => x.id === id)?.parentId);
+  const keepParent = !!parent && parent.spaceId === space;
+  notes.set(
+    list.map((n) => {
+      if (!moving.has(n.id)) return n;
+      const next = { ...n, spaceId: space };
+      if (n.id === id && !keepParent) delete next.parentId;
+      return next;
+    }),
+  );
 }
 
 /**
@@ -110,8 +200,54 @@ export function updateNote(id: string, body: string) {
   notes.update((list) => list.map((n) => (n.id === id && n.body !== body ? { ...n, body, updatedAt: Date.now() } : n)));
 }
 
+/* ------------------------------------------------------------ comments */
+
+function patchComments(id: string, fn: (list: NoteComment[]) => NoteComment[]) {
+  notes.update((list) =>
+    list.map((n) => {
+      if (n.id !== id) return n;
+      const next = fn(n.comments ?? []);
+      const out: Note = { ...n, comments: next, updatedAt: Date.now() };
+      if (!next.length) delete out.comments;
+      return out;
+    }),
+  );
+}
+
+/** Comment on a passage of a note. */
+export function addComment(noteId: string, quote: string, text: string, by?: string): NoteComment {
+  const c: NoteComment = { id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, quote, text, at: Date.now() };
+  if (by) c.by = by;
+  patchComments(noteId, (list) => [...list, c]);
+  return c;
+}
+
+export function editComment(noteId: string, commentId: string, text: string) {
+  patchComments(noteId, (list) => list.map((c) => (c.id === commentId ? { ...c, text } : c)));
+}
+
+/** Resolve a comment, or reopen it. */
+export function resolveComment(noteId: string, commentId: string, on = true) {
+  patchComments(noteId, (list) =>
+    list.map((c) => {
+      if (c.id !== commentId) return c;
+      const next = { ...c, resolved: on ? Date.now() : undefined };
+      if (!on) delete next.resolved;
+      return next;
+    }),
+  );
+}
+
+export function deleteComment(noteId: string, commentId: string) {
+  patchComments(noteId, (list) => list.filter((c) => c.id !== commentId));
+}
+
+/** Delete a note. Its sub-pages move up to take its place. */
 export function deleteNote(id: string) {
-  notes.update((list) => list.filter((n) => n.id !== id));
+  notes.update((list) => {
+    const gone = list.find((n) => n.id === id);
+    return list.filter((n) => n.id !== id).map((n) => (n.parentId === id ? { ...n, parentId: gone?.parentId } : n));
+  });
 }
 
 /** Archive a note, or bring it back. */
