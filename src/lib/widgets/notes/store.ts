@@ -16,6 +16,24 @@ export interface Note {
   archived?: number;
   /** The note this one sits under in the sidebar tree (a sub-page); missing means top level. */
   parentId?: string;
+  /** Comments on passages of the note (Google Docs style), newest last. */
+  comments?: NoteComment[];
+}
+
+/**
+ * A comment on a passage. It is anchored by the passage's text (`quote`):
+ * the first place the note still has that text. When the text is edited
+ * away the comment stays, shown as detached.
+ */
+export interface NoteComment {
+  id: string;
+  quote: string;
+  text: string;
+  at: number;
+  /** Who wrote it: missing for the user, "agent" for an AI agent. */
+  by?: string;
+  /** When it was resolved; resolved comments leave the note's marks. */
+  resolved?: number;
 }
 
 const WELCOME = `# Welcome to notes
@@ -42,6 +60,8 @@ const hello = (name) => \`hello \${name}\`;
 | --- | --- |
 | Tab | indent |
 | Ctrl+B / Ctrl+I | bold / italic |
+| Ctrl+Shift+H | ==highlight== |
+| Ctrl+Alt+M | comment on the selection |
 
 From any terminal: \`notes new <title>\`, \`notes ls\`, \`notes cat 1\`.
 `;
@@ -178,6 +198,48 @@ export function reorderNotes(ids: string[]) {
 
 export function updateNote(id: string, body: string) {
   notes.update((list) => list.map((n) => (n.id === id && n.body !== body ? { ...n, body, updatedAt: Date.now() } : n)));
+}
+
+/* ------------------------------------------------------------ comments */
+
+function patchComments(id: string, fn: (list: NoteComment[]) => NoteComment[]) {
+  notes.update((list) =>
+    list.map((n) => {
+      if (n.id !== id) return n;
+      const next = fn(n.comments ?? []);
+      const out: Note = { ...n, comments: next, updatedAt: Date.now() };
+      if (!next.length) delete out.comments;
+      return out;
+    }),
+  );
+}
+
+/** Comment on a passage of a note. */
+export function addComment(noteId: string, quote: string, text: string, by?: string): NoteComment {
+  const c: NoteComment = { id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, quote, text, at: Date.now() };
+  if (by) c.by = by;
+  patchComments(noteId, (list) => [...list, c]);
+  return c;
+}
+
+export function editComment(noteId: string, commentId: string, text: string) {
+  patchComments(noteId, (list) => list.map((c) => (c.id === commentId ? { ...c, text } : c)));
+}
+
+/** Resolve a comment, or reopen it. */
+export function resolveComment(noteId: string, commentId: string, on = true) {
+  patchComments(noteId, (list) =>
+    list.map((c) => {
+      if (c.id !== commentId) return c;
+      const next = { ...c, resolved: on ? Date.now() : undefined };
+      if (!on) delete next.resolved;
+      return next;
+    }),
+  );
+}
+
+export function deleteComment(noteId: string, commentId: string) {
+  patchComments(noteId, (list) => list.filter((c) => c.id !== commentId));
 }
 
 /** Delete a note. Its sub-pages move up to take its place. */

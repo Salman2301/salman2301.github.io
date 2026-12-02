@@ -3,7 +3,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import type { Config } from '../../core/types';
   import { renderMarkdown, toggleTask } from './markdown';
-  import { ancestors, createNote, deleteNote, moveNote, notes, noteSpace, reorderNotes, setArchived, setParent, sortNotes, timeAgo, titleOf, togglePin, updateNote, type Note } from './store';
+  import { addComment, ancestors, createNote, deleteComment, editComment, resolveComment, deleteNote, moveNote, notes, noteSpace, reorderNotes, setArchived, setParent, sortNotes, timeAgo, titleOf, togglePin, updateNote, type Note } from './store';
   import { activeSpace, spaceForNew, visibleIn } from '../../core/spaces';
   import DatePicker from '../../ui/DatePicker.svelte';
   import { focusOn } from '../pomodoro/engine';
@@ -38,6 +38,7 @@
     insert(text: string, at?: number): void;
     coordsAt(pos?: number): { left: number; top: number; bottom: number } | null;
     setText(text: string): void;
+    reveal(quote: string): boolean;
   }
   // CodeMirror loads with the first notes pane, not with the page.
   let LiveEditor: typeof import('./editor/LiveEditor.svelte').default | null = null;
@@ -413,6 +414,8 @@
 
   /** In the editor, a click on a chip opens what it points at. */
   function onEditorClick(e: MouseEvent) {
+    const cid = commentOf(e);
+    if (cid) selectComment(cid);
     const chip = chipOf(e);
     if (!chip) return;
     e.preventDefault();
@@ -435,6 +438,88 @@
       onEdit();
     }
   }
+
+  /* --------------------------------------------------------- comments */
+
+  // Comments sit on the note, anchored by the passage they quote (see
+  // NoteComment). The panel lists them; the editor underlines open ones.
+  let showResolved = false;
+  let composing: { quote: string } | null = null;
+  let composeText = '';
+  let composeEl: HTMLTextAreaElement | undefined;
+  let activeComment: string | null = null;
+  let editingId: string | null = null;
+  let editText = '';
+  $: showComments = config.comments === true;
+  $: noteComments = current?.comments ?? [];
+  $: openComments = noteComments.filter((c) => !c.resolved);
+  $: listed = showResolved ? noteComments : openComments;
+  $: anchors = openComments.map((c) => ({ id: c.id, quote: c.quote }));
+  $: if (current?.id !== commentsFor) {
+    commentsFor = current?.id;
+    composing = null;
+    activeComment = null;
+    editingId = null;
+  }
+  let commentsFor: string | undefined;
+
+  function setShowComments(on: boolean) {
+    updateConfig({ comments: on });
+  }
+
+  function startComment(quote: string) {
+    flush();
+    composing = { quote };
+    composeText = '';
+    activeComment = null;
+    if (!showComments) setShowComments(true);
+    tick().then(() => composeEl?.focus());
+  }
+
+  function saveComment() {
+    const text = composeText.trim();
+    if (!current || !composing || !text) return;
+    flush();
+    activeComment = addComment(current.id, composing.quote, text).id;
+    composing = null;
+    composeText = '';
+    editor?.focus();
+  }
+
+  function onComposeKey(e: KeyboardEvent, save: () => void, cancel: () => void) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      save();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    }
+  }
+
+  function saveEdit() {
+    const text = editText.trim();
+    if (current && editingId && text) editComment(current.id, editingId, text);
+    editingId = null;
+  }
+
+  function revealComment(id: string, quote: string) {
+    activeComment = id;
+    if (mode !== 'read') editor?.reveal(quote);
+  }
+
+  /** A click on underlined text in the editor selects its comment. */
+  function commentOf(e: Event): string | null {
+    return ((e.target as Element | null)?.closest?.('[data-comment]') as HTMLElement | null)?.dataset.comment ?? null;
+  }
+
+  function selectComment(id: string) {
+    activeComment = id;
+    if (!showComments) setShowComments(true);
+    tick().then(() => document.querySelector(`[data-pane="${paneId}"] [data-comment-card="${id}"]`)?.scrollIntoView({ block: 'nearest' }));
+  }
+
+  const commentDate = (ts: number) => timeAgo(ts);
 
   /* ------------------------------------------------------------ files */
 
@@ -686,12 +771,16 @@
           <button class="txt" title="Pin to the top" on:click={() => togglePin(current.id)}>{current.pinned ? 'unpin' : 'pin'}</button>
           <button class="txt" title="Move it out of the list, to the archived notes" on:click={() => current && setArchived(current.id, true)}>archive</button>
         {/if}
+        <button class="txt" class:on={showComments} title="Comments on this note. Select text and press Mod+Alt+M to add one" aria-pressed={showComments} on:click={() => setShowComments(!showComments)}
+          >comments{#if openComments.length}<span class="count">{openComments.length}</span>{/if}</button
+        >
         <button class="txt" title="Download as .md" on:click={exportNote}>export</button>
         <button class="txt danger" class:armed={confirmDelete} on:click={remove}>{confirmDelete ? 'confirm?' : 'delete'}</button>
       {/if}
     </div>
 
     {#if current}
+      <div class="work">
       <div class="panes mode-{mode}">
         {#if pickerOpen && mode !== 'read'}
           <div class="date-pop at-caret" style={pickerStyle}>
@@ -715,6 +804,9 @@
                 onBlur={flush}
                 onAction={openPickerAt}
                 onFiles={addFiles}
+                comments={anchors}
+                {activeComment}
+                onComment={startComment}
               />
             {:else}
               <p class="loading">loading the editor…</p>
@@ -739,6 +831,68 @@
             {@html html}
           </article>
         {/if}
+      </div>
+      {#if showComments}
+        <aside class="comments" class:overlay={narrow} aria-label="Comments">
+          <div class="c-head">
+            <b>comments</b>
+            {#if noteComments.length > openComments.length}
+              <button class="txt" on:click={() => (showResolved = !showResolved)}>{showResolved ? 'hide resolved' : `resolved (${noteComments.length - openComments.length})`}</button>
+            {/if}
+            <button class="icon-btn" title="Close comments" aria-label="Close comments" on:click={() => setShowComments(false)}>×</button>
+          </div>
+          {#if composing}
+            <div class="c-card compose">
+              <blockquote class="c-quote">{composing.quote}</blockquote>
+              <textarea
+                bind:this={composeEl}
+                bind:value={composeText}
+                rows="3"
+                placeholder="Add a comment"
+                aria-label="Comment"
+                on:keydown={(e) => onComposeKey(e, saveComment, () => ((composing = null), editor?.focus()))}
+              />
+              <div class="c-actions">
+                <button class="txt" on:click={() => ((composing = null), editor?.focus())}>cancel</button>
+                <button class="txt primary" disabled={!composeText.trim()} title="Mod+Enter" on:click={saveComment}>comment</button>
+              </div>
+            </div>
+          {/if}
+          <ul class="c-list">
+            {#each listed as c (c.id)}
+              {@const detached = !draft.includes(c.quote)}
+              <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
+              <li class="c-card" class:active={activeComment === c.id} class:resolved={!!c.resolved} data-comment-card={c.id} on:click={() => revealComment(c.id, c.quote)}>
+                <button class="c-quote" class:detached title={detached ? 'This passage is no longer in the note' : 'Show it in the note'} on:click|stopPropagation={() => revealComment(c.id, c.quote)}>{c.quote}</button>
+                {#if editingId === c.id}
+                  <textarea bind:value={editText} rows="3" aria-label="Edit comment" on:click|stopPropagation on:keydown={(e) => onComposeKey(e, saveEdit, () => (editingId = null))} />
+                  <div class="c-actions">
+                    <button class="txt" on:click|stopPropagation={() => (editingId = null)}>cancel</button>
+                    <button class="txt primary" on:click|stopPropagation={saveEdit}>save</button>
+                  </div>
+                {:else}
+                  <p class="c-text">{c.text}</p>
+                  <div class="c-meta">
+                    <span>{#if c.by}<span class="by">{c.by === 'agent' ? 'AI' : c.by}</span> · {/if}{commentDate(c.at)}{#if detached} · detached{/if}{#if c.resolved} · resolved{/if}</span>
+                    <span class="c-btns">
+                      {#if c.resolved}
+                        <button class="txt" on:click|stopPropagation={() => current && resolveComment(current.id, c.id, false)}>reopen</button>
+                      {:else}
+                        <button class="txt" on:click|stopPropagation={() => ((editingId = c.id), (editText = c.text))}>edit</button>
+                        <button class="txt" title="Mark as done: it leaves the note" on:click|stopPropagation={() => current && resolveComment(current.id, c.id)}>resolve</button>
+                      {/if}
+                      <button class="txt danger" on:click|stopPropagation={() => current && deleteComment(current.id, c.id)}>delete</button>
+                    </span>
+                  </div>
+                {/if}
+              </li>
+            {/each}
+            {#if !listed.length && !composing}
+              <li class="c-empty">No comments yet. Select text in the note and press <b>comment</b> (or Mod+Alt+M). <b>highlight</b> (Mod+Shift+H) marks it with ==text==.</li>
+            {/if}
+          </ul>
+        </aside>
+      {/if}
       </div>
       <div class="foot">
         <span>{words} words · {Math.max(1, Math.round(words / 220))} min read</span>
@@ -1000,10 +1154,164 @@
     color: #fff;
     background: #e5484d;
   }
-  .panes {
+  .work {
+    position: relative;
     flex: 1;
     min-height: 0;
+    display: flex;
+  }
+  .panes {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
     display: grid;
+  }
+  /* comments: a column beside the note, or over it when the pane is narrow */
+  .comments {
+    flex: 0 0 260px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-left: 1px dashed color-mix(in srgb, var(--bg2) 80%, transparent);
+    background: var(--bg1);
+  }
+  .comments.overlay {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(280px, 88%);
+    z-index: 4;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.25);
+  }
+  .c-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+  .c-head b {
+    flex: 1;
+    color: var(--t1);
+    font-weight: 600;
+  }
+  .c-list {
+    list-style: none;
+    margin: 0;
+    padding: 0 8px 12px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .c-card {
+    border: 1px solid color-mix(in srgb, var(--bg2) 80%, transparent);
+    border-radius: 8px;
+    padding: 8px;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .compose {
+    margin: 0 8px 8px;
+    cursor: default;
+  }
+  .c-card.active {
+    border-color: var(--hl1);
+  }
+  .c-card.resolved {
+    opacity: 0.6;
+  }
+  .c-quote {
+    display: block;
+    width: 100%;
+    margin: 0 0 6px;
+    padding: 0 0 0 8px;
+    border-left: 3px solid color-mix(in srgb, var(--hl1) 60%, transparent);
+    color: var(--t1);
+    text-align: left;
+    font-size: 12px;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    white-space: pre-wrap;
+  }
+  .c-quote.detached {
+    text-decoration: line-through;
+    border-left-color: var(--bg2);
+  }
+  .c-text {
+    margin: 0 0 6px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .c-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    color: var(--t1);
+    font-size: 11px;
+  }
+  .c-meta .by {
+    color: var(--hl1);
+  }
+  .c-btns {
+    display: flex;
+    gap: 2px;
+  }
+  .comments textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    padding: 6px;
+    border-radius: 6px;
+    border: 1px solid color-mix(in srgb, var(--bg2) 90%, transparent);
+    background: color-mix(in srgb, var(--bg2) 30%, transparent);
+    color: var(--t2);
+    font: inherit;
+    font-size: 12.5px;
+  }
+  .comments textarea:focus {
+    outline: none;
+    border-color: var(--hl1);
+  }
+  .c-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .txt.primary {
+    color: var(--hl1);
+    font-weight: 600;
+  }
+  .txt.primary:disabled {
+    opacity: 0.5;
+  }
+  .txt.on {
+    color: var(--hl1);
+  }
+  .count {
+    margin-left: 4px;
+    padding: 0 5px;
+    border-radius: 8px;
+    background: var(--hl1);
+    color: var(--bg1);
+    font-size: 10px;
+    font-weight: 700;
+  }
+  .c-empty {
+    color: var(--t1);
+    font-size: 12px;
+    line-height: 1.5;
+    padding: 4px 2px;
+  }
+  .md :global(mark) {
+    background: color-mix(in srgb, #f5c518 38%, transparent);
+    color: inherit;
+    border-radius: 3px;
+    padding: 0 1px;
   }
   .editor-wrap {
     min-height: 0;

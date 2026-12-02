@@ -7,6 +7,7 @@
   import { drawSelection, EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view';
   import { editorTheme, livePreview, markdownHighlight, mentionCompletion, refreshChips, wrapWith } from './livePreview';
   import { accordions, selectionTools, toolbarTheme } from './toolbar';
+  import { annotations, annotationTheme, commentHandler, commentMarks, findQuote, setActiveComment, setComments, type CommentAnchor } from './annotations';
 
   /**
    * The notes editor (CodeMirror 6). Live preview renders markdown in place
@@ -24,6 +25,12 @@
   export let onAction: (action: 'pick-date' | 'pick-time', pos: number) => void = () => {};
   /** Files pasted or dropped into the editor, and the position they go to. */
   export let onFiles: ((files: File[], pos: number) => void) | null = null;
+  /** Open comments to underline in the text. */
+  export let comments: CommentAnchor[] = [];
+  /** The comment shown as selected. */
+  export let activeComment: string | null = null;
+  /** The user asked to comment on the selection; null hides the comment button. */
+  export let onComment: ((quote: string, from: number, to: number) => void) | null = null;
   /** Bump to redraw chips after tasks or notes change. */
   export let refresh = 0;
 
@@ -31,6 +38,7 @@
   let view: EditorView | undefined;
   let loadedKey = '';
   const mode = new Compartment();
+  const liveMode = (on: boolean) => (on ? [livePreview(), accordions(true), annotations(true)] : accordions(false));
 
   function createState(doc: string) {
     return EditorState.create({
@@ -42,8 +50,10 @@
         // HTML / CSS / JS parsers markdown() brings, which notes do not need.
         new LanguageSupport(markdownLanguage),
         markdownHighlight,
-        mode.of(live ? [livePreview(), accordions(true)] : accordions(false)),
+        mode.of(liveMode(live)),
         selectionTools(),
+        commentMarks(),
+        commentHandler.of((quote, from, to) => onComment?.(quote, from, to)),
         mentionCompletion((action, pos) => onAction(action, pos)),
         keymap.of([
           { key: 'Mod-b', run: wrapWith('**') },
@@ -81,6 +91,7 @@
         cmPlaceholder(placeholder),
         editorTheme,
         toolbarTheme,
+        annotationTheme,
         EditorView.updateListener.of((u) => {
           if (u.docChanged) onChange(u.state.doc.toString());
           if (u.focusChanged && !u.view.hasFocus) onBlur();
@@ -101,7 +112,9 @@
     loadedKey = docKey;
     view.setState(createState(value));
   }
-  $: view?.dispatch({ effects: mode.reconfigure(live ? [livePreview(), accordions(true)] : accordions(false)) });
+  $: view?.dispatch({ effects: mode.reconfigure(liveMode(live)) });
+  // after a note change too (docKey), since that makes a fresh state
+  $: if (view) view.dispatch({ effects: [setComments.of(loadedKey === docKey ? comments : []), setActiveComment.of(activeComment)] });
   $: if (view && refresh) view.dispatch({ effects: refreshChips.of(null) });
 
   export function focus() {
@@ -136,6 +149,15 @@
     let b = 0;
     while (b < cur.length - a && b < next.length - a && cur[cur.length - 1 - b] === next[next.length - 1 - b]) b++;
     view.dispatch({ changes: { from: a, to: cur.length - b, insert: next.slice(a, next.length - b) } });
+  }
+
+  /** Select a quoted passage and scroll it into view. False when the text no longer has it. */
+  export function reveal(quote: string): boolean {
+    if (!view) return false;
+    const at = findQuote(view.state.doc.toString(), quote);
+    if (!at) return false;
+    view.dispatch({ selection: { anchor: at.from, head: at.to }, effects: EditorView.scrollIntoView(at.from, { y: 'center' }) });
+    return true;
   }
 
   /** Screen coordinates of a position (default: the caret), for popups. */

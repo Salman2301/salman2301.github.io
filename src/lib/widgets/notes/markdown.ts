@@ -3,6 +3,25 @@ import { marked } from 'marked';
 
 marked.setOptions({ gfm: true, breaks: true });
 
+// ==text== is a highlight, as in the editor.
+marked.use({
+  extensions: [
+    {
+      name: 'highlight',
+      level: 'inline',
+      start: (src: string) => src.indexOf('=='),
+      tokenizer(src: string) {
+        const m = /^==(?=\S)([^\n]*?\S)==/.exec(src);
+        if (m) return { type: 'highlight', raw: m[0], tokens: this.lexer.inlineTokens(m[1]) };
+        return undefined;
+      },
+      renderer(token) {
+        return `<mark>${this.parser.parseInline(token.tokens ?? [])}</mark>`;
+      },
+    },
+  ],
+});
+
 // Links open in a new tab; task-list checkboxes become clickable.
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   if (node.tagName === 'A') {
