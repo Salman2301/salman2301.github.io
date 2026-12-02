@@ -22,6 +22,8 @@
   export let onSave: () => void = () => {};
   export let onBlur: () => void = () => {};
   export let onAction: (action: 'pick-date' | 'pick-time', pos: number) => void = () => {};
+  /** Files pasted or dropped into the editor, and the position they go to. */
+  export let onFiles: ((files: File[], pos: number) => void) | null = null;
   /** Bump to redraw chips after tasks or notes change. */
   export let refresh = 0;
 
@@ -58,6 +60,22 @@
           ...defaultKeymap,
           ...historyKeymap,
         ]),
+        EditorView.domEventHandlers({
+          paste(e, v) {
+            const files = Array.from(e.clipboardData?.files ?? []);
+            if (!files.length || !onFiles) return false;
+            e.preventDefault();
+            onFiles(files, v.state.selection.main.head);
+            return true;
+          },
+          drop(e, v) {
+            const files = Array.from(e.dataTransfer?.files ?? []);
+            if (!files.length || !onFiles) return false;
+            e.preventDefault();
+            onFiles(files, v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? v.state.selection.main.head);
+            return true;
+          },
+        }),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ 'aria-label': 'Note editor', spellcheck: 'false' }),
         cmPlaceholder(placeholder),

@@ -32,6 +32,23 @@ All calls except `/health` need `Authorization: Bearer <token>`. Two kinds of to
 | `GET` | `/v1/revisions?limit=20` | revision list, newest first |
 | `GET` | `/v1/revisions/:rev` | one older revision |
 
+### Files in notes (R2)
+
+Images, recordings and other files in notes live in the R2 bucket
+`s2301-files` (binding `FILES`, see `src/files.ts`); the `files` table in D1
+says which workspace owns each one.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `PUT` | `/v1/files?name=photo.png` | raw bytes (max 95 MB) → `{ id, name, type, size, url }` |
+| `GET` | `/v1/files` | this workspace's files, bytes used and its quota |
+| `DELETE` | `/v1/files/:id` | remove one of this workspace's files |
+| `GET` | `/f/:id/:name` | the file, **no token**: the random 128-bit id is the key |
+
+- Only a workspace that exists can upload: 5 GB for the `SYNC_TOKEN` workspace, 500 MB for a made token's.
+- Images, video, audio and PDF open in the browser; everything else downloads. Every file is served sandboxed with `nosniff`.
+- In the site, pasting or dropping a file into a note uploads it (needs `sync cloud`). `scripts/notion-import.mjs` uses the same route.
+
 A write is compare-and-set: two devices cannot both land on the same
 `baseRev`. The loser gets `409` **with the winner's document**, so the client
 can show both copies and let the user pick — the same choice `sync folder`

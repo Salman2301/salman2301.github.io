@@ -3,13 +3,16 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import type { Config } from '../../core/types';
   import { renderMarkdown, toggleTask } from './markdown';
-  import { createNote, deleteNote, moveNote, notes, noteSpace, reorderNotes, setArchived, sortNotes, timeAgo, titleOf, togglePin, updateNote } from './store';
+  import { ancestors, createNote, deleteNote, moveNote, notes, noteSpace, reorderNotes, setArchived, setParent, sortNotes, timeAgo, titleOf, togglePin, updateNote, type Note } from './store';
   import { activeSpace, spaceForNew, visibleIn } from '../../core/spaces';
   import DatePicker from '../../ui/DatePicker.svelte';
   import { focusOn } from '../pomodoro/engine';
   import { dateToken, openMention, relabel, resolveForHtml, splitLabel, type MentionKind } from '../../core/mentions';
   import { friendlyDate, parseDate, relativeDay } from '../../core/dates';
   import { projectOf, projects, tasks, toggleTask as toggleTaskDone } from '../../core/tasks';
+  import { uploadFile } from '../../core/cloud';
+  import { cloudTarget } from '../../core/sync';
+  import { notify } from '../../core/notify';
 
   export let paneId: string;
   export let focused = false;
@@ -60,9 +63,79 @@
   $: narrow = width > 0 && width < 560;
   $: showSidebar = sidebarOpen ?? (!narrow && width > 0);
   $: mode = toMode(config.mode);
-  $: filtered = search.trim()
-    ? sorted.filter((n) => n.body.toLowerCase().includes(search.trim().toLowerCase()))
-    : sorted;
+  $: searching = !!search.trim();
+  $: filtered = searching ? sorted.filter((n) => n.body.toLowerCase().includes(search.trim().toLowerCase())) : sorted;
+
+  /* ------------------------------------------------------------ the tree */
+
+  // Sub-pages sit under their parent, like Notion's sidebar. A note whose
+  // parent is not in this list (another space, archived, deleted) shows at
+  // the top level. Which pages are open is kept per pane.
+  interface Row {
+    note: Note;
+    depth: number;
+    kids: number;
+  }
+  $: expanded = new Set(Array.isArray(config.expanded) ? (config.expanded as string[]) : []);
+  $: parentKey = treeParents(sorted);
+  $: rows = searching ? filtered.map((note) => ({ note, depth: 0, kids: 0 })) : buildRows(sorted, parentKey, expanded);
+  $: byId = new Map($notes.map((n) => [n.id, n] as const));
+
+  /** Each note's parent in the tree: its parentId when that note is listed too, else '' (top level). */
+  function treeParents(list: Note[]): Map<string, string> {
+    const ids = new Map(list.map((n) => [n.id, n] as const));
+    const out = new Map<string, string>();
+    for (const n of list) {
+      let p = n.parentId && ids.has(n.parentId) ? n.parentId : '';
+      // a loop of parents (never made here, but data can come from anywhere) breaks at the notes in it
+      const seen = new Set<string>();
+      for (let up = p; up && ids.has(up) && !seen.has(up); up = ids.get(up)?.parentId ?? '') {
+        if (up === n.id) {
+          p = '';
+          break;
+        }
+        seen.add(up);
+      }
+      out.set(n.id, p);
+    }
+    return out;
+  }
+
+  function buildRows(list: Note[], parents: Map<string, string>, open: Set<string>): Row[] {
+    const kids = new Map<string, Note[]>();
+    for (const n of list) {
+      const p = parents.get(n.id) ?? '';
+      if (!kids.has(p)) kids.set(p, []);
+      kids.get(p)!.push(n);
+    }
+    const out: Row[] = [];
+    const walk = (n: Note, depth: number) => {
+      const mine = kids.get(n.id) ?? [];
+      out.push({ note: n, depth, kids: mine.length });
+      if (open.has(n.id)) for (const c of mine) walk(c, depth + 1);
+    };
+    for (const n of kids.get('') ?? []) walk(n, 0);
+    return out;
+  }
+
+  function setExpanded(ids: Iterable<string>, on: boolean) {
+    const next = new Set(expanded);
+    for (const id of ids) on ? next.add(id) : next.delete(id);
+    updateConfig({ expanded: [...next] });
+  }
+
+  function toggleOpen(id: string) {
+    setExpanded([id], !expanded.has(id));
+  }
+
+  // Opening a sub-page (from a link, the breadcrumb, a command) opens the pages above it.
+  let revealed: string | null = null;
+  $: if (current && current.id !== revealed) {
+    revealed = current.id;
+    const up = ancestors(current.id, $notes).map((n) => n.id).filter((id) => !expanded.has(id));
+    if (up.length) setExpanded(up, true);
+  }
+  $: crumbs = current ? ancestors(current.id, $notes) : [];
 
   // Local draft so typing is instant; saved to the store with a debounce.
   let draft = '';
@@ -107,8 +180,10 @@
     tick().then(() => editor?.focus());
   }
 
-  function newNote() {
-    const n = createNote('# ', spaceForNew());
+  /** A new note; with `parentId`, a sub-page of that note. */
+  function newNote(parentId?: string) {
+    const n = createNote('# ', spaceForNew(), parentId);
+    if (parentId && !expanded.has(parentId)) setExpanded([parentId], true);
     open(n.id);
     // after the editor has loaded the new note
     tick().then(() => setTimeout(() => editor?.setCursor(2), 0));
@@ -361,6 +436,44 @@
     }
   }
 
+  /* ------------------------------------------------------------ files */
+
+  // A file pasted or dropped into a note goes to the sync server's file
+  // store, and the note links it: images and videos show in place.
+  async function addFiles(files: File[], pos: number) {
+    const target = cloudTarget();
+    if (!target) {
+      notify('Files need sync with a server', { body: 'Run "sync cloud" first, then paste or drop the file again.', tone: 'info' });
+      return;
+    }
+    const noteId = current?.id;
+    for (const file of files) {
+      const mark = `⏳ uploading ${file.name.replace(/[[\]]/g, '')}…`;
+      editor?.insert(`${mark}\n`, pos);
+      pos += mark.length + 1;
+      let md = '';
+      try {
+        const f = await uploadFile(target.url, target.token, file);
+        const name = f.name.replace(/[[\]]/g, '');
+        md = /^(image|video)\//.test(f.type) ? `![${name}](${f.url})` : `[📎 ${name}](${f.url})`;
+      } catch (err) {
+        notify(`Could not add ${file.name}`, { body: err instanceof Error ? err.message : String(err), tone: 'error' });
+      }
+      // the note may have changed under us: write into whichever note holds the mark
+      if (current?.id === noteId && draft.includes(mark)) {
+        const next = draft.replace(md ? mark : `${mark}\n`, md);
+        if (editor) editor.setText(next);
+        else {
+          draft = next;
+          onEdit();
+        }
+      } else {
+        const n = $notes.find((x) => x.body.includes(mark));
+        if (n) updateNote(n.id, n.body.replace(md ? mark : `${mark}\n`, md));
+      }
+    }
+  }
+
   /* ------------------------------------------------------ import/export */
 
   function exportNote() {
@@ -390,10 +503,14 @@
 
   /* ------------------------------------------------------ reordering */
 
-  // Drag a note in the list to move it; Mod+Shift+↑/↓ does the same from the keyboard.
+  // Drag a note in the tree: the top or bottom edge of a row puts it before
+  // or after that note, the middle makes it a sub-page. From the keyboard,
+  // Mod+Shift+↑/↓ moves it among its siblings, Mod+Shift+→ puts it under the
+  // note above, Mod+Shift+← moves it out a level.
+  type Zone = 'before' | 'after' | 'inside';
   let dragId: string | null = null;
   let overId: string | null = null;
-  let overAfter = false;
+  let overZone: Zone = 'before';
 
   function onDragStart(e: DragEvent, id: string) {
     dragId = id;
@@ -406,16 +523,35 @@
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const y = (e.clientY - r.top) / r.height;
     overId = id;
-    overAfter = e.clientY > r.top + r.height / 2;
+    overZone = y < 0.3 ? 'before' : y > 0.7 ? 'after' : 'inside';
+  }
+
+  /** The notes sharing a tree parent, in order. */
+  const siblingsOf = (parent: string) => sorted.filter((n) => (parentKey.get(n.id) ?? '') === parent).map((n) => n.id);
+
+  /** Put `id` under `parent` ('' = top level) at `index` among its new siblings. */
+  function place(id: string, parent: string, index: number) {
+    const node = byId.get(id);
+    if (!node) return;
+    if ((parentKey.get(id) ?? '') !== parent && !setParent(id, parent || undefined)) return;
+    const ids = siblingsOf(parent).filter((x) => x !== id);
+    ids.splice(Math.max(0, Math.min(index, ids.length)), 0, id);
+    reorderNotes(ids);
   }
 
   function onDrop(e: DragEvent) {
     e.preventDefault();
     if (dragId && overId && dragId !== overId) {
-      const ids = filtered.map((n) => n.id).filter((id) => id !== dragId);
-      ids.splice(ids.indexOf(overId) + (overAfter ? 1 : 0), 0, dragId);
-      reorderNotes(ids);
+      if (overZone === 'inside') {
+        place(dragId, overId, Infinity);
+        if (!expanded.has(overId)) setExpanded([overId], true);
+      } else {
+        const parent = parentKey.get(overId) ?? '';
+        const ids = siblingsOf(parent).filter((x) => x !== dragId);
+        place(dragId, parent, ids.indexOf(overId) + (overZone === 'after' ? 1 : 0));
+      }
     }
     endDrag();
   }
@@ -426,14 +562,25 @@
   }
 
   function onItemKey(e: KeyboardEvent, id: string) {
-    if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || search.trim()) return;
-    e.preventDefault();
-    const ids = filtered.map((n) => n.id);
+    if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || searching) return;
+    const parent = parentKey.get(id) ?? '';
+    const ids = siblingsOf(parent);
     const i = ids.indexOf(id);
-    const j = i + (e.key === 'ArrowUp' ? -1 : 1);
-    if (i < 0 || j < 0 || j >= ids.length) return;
-    [ids[i], ids[j]] = [ids[j], ids[i]];
-    reorderNotes(ids);
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const j = i + (e.key === 'ArrowUp' ? -1 : 1);
+      if (i < 0 || j < 0 || j >= ids.length) return;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      reorderNotes(ids);
+    } else if (e.key === 'ArrowRight') {
+      if (i < 1) return;
+      place(id, ids[i - 1], Infinity);
+      setExpanded([ids[i - 1]], true);
+    } else if (e.key === 'ArrowLeft') {
+      if (!parent) return;
+      const up = parentKey.get(parent) ?? '';
+      place(id, up, siblingsOf(up).indexOf(parent) + 1);
+    } else return;
+    e.preventDefault();
     tick().then(() => (document.querySelector(`[data-note-item="${id}"]`) as HTMLElement | null)?.focus());
   }
 
@@ -458,34 +605,51 @@
     <aside class="side" class:overlay={narrow}>
       <div class="side-head">
         <input class="search" placeholder="search notes" bind:value={search} aria-label="Search notes" spellcheck="false" />
-        <button class="icon-btn" title="New note" aria-label="New note" on:click={newNote}>+</button>
+        <button class="icon-btn" title="New note" aria-label="New note" on:click={() => newNote()}>+</button>
       </div>
-      <ul class="list">
-        {#each filtered as n (n.id)}
+      <ul class="list" class:tree={!searching}>
+        {#each rows as { note: n, depth, kids } (n.id)}
           <li
-            draggable={!search.trim()}
+            draggable={!searching}
+            style="--depth:{depth}"
             class:dragging={dragId === n.id}
-            class:drop-before={overId === n.id && dragId !== n.id && !overAfter}
-            class:drop-after={overId === n.id && dragId !== n.id && overAfter}
+            class:drop-before={overId === n.id && dragId !== n.id && overZone === 'before'}
+            class:drop-after={overId === n.id && dragId !== n.id && overZone === 'after'}
+            class:drop-inside={overId === n.id && dragId !== n.id && overZone === 'inside'}
             on:dragstart={(e) => onDragStart(e, n.id)}
             on:dragover={(e) => onDragOver(e, n.id)}
             on:drop={onDrop}
             on:dragend={endDrag}
           >
-            <button
-              class="item"
-              class:active={current?.id === n.id}
-              data-note-item={n.id}
-              title={search.trim() ? undefined : 'Drag to reorder (or Mod+Shift+↑/↓)'}
-              on:click={() => open(n.id)}
-              on:keydown={(e) => onItemKey(e, n.id)}
-            >
-              <span class="t">{#if n.pinned}<span class="pin">*</span>{/if}{titleOf(n)}</span>
-              <span class="m">{timeAgo(n.updatedAt)}</span>
-            </button>
+            {#if searching}
+              <button class="item" class:active={current?.id === n.id} data-note-item={n.id} on:click={() => open(n.id)}>
+                <span class="t">{#if n.pinned}<span class="pin">*</span>{/if}{titleOf(n)}</span>
+                <span class="m">{#if n.parentId && byId.get(n.parentId)}in {titleOf(byId.get(n.parentId))} · {/if}{timeAgo(n.updatedAt)}</span>
+              </button>
+            {:else}
+              <div class="row" class:active={current?.id === n.id}>
+                {#if kids}
+                  <button class="tw" class:open={expanded.has(n.id)} aria-label={expanded.has(n.id) ? 'Close' : 'Open'} aria-expanded={expanded.has(n.id)} on:click={() => toggleOpen(n.id)}>
+                    <svg viewBox="0 0 16 16"><path d="M6 4l4 4-4 4" /></svg>
+                  </button>
+                {:else}
+                  <span class="tw dot" aria-hidden="true" />
+                {/if}
+                <button
+                  class="item"
+                  data-note-item={n.id}
+                  title="{titleOf(n)} · {timeAgo(n.updatedAt)}{kids ? ` · ${kids} sub-page${kids === 1 ? '' : 's'}` : ''}. Drag to move or nest (Mod+Shift+arrows)"
+                  on:click={() => open(n.id)}
+                  on:keydown={(e) => onItemKey(e, n.id)}
+                >
+                  <span class="t">{#if n.pinned}<span class="pin">*</span>{/if}{titleOf(n)}</span>
+                </button>
+                <button class="add" title="Add a sub-page" aria-label="Add a sub-page to {titleOf(n)}" on:click={() => newNote(n.id)}>+</button>
+              </div>
+            {/if}
           </li>
         {/each}
-        {#if filtered.length === 0}<li class="empty">{search ? 'no matches' : showArchived ? 'nothing archived here' : 'no notes in this space yet'}</li>{/if}
+        {#if rows.length === 0}<li class="empty">{search ? 'no matches' : showArchived ? 'nothing archived here' : 'no notes in this space yet'}</li>{/if}
       </ul>
       <div class="side-foot">
         {#if showArchived}
@@ -504,7 +668,9 @@
       <button class="icon-btn" title="Toggle note list" aria-label="Toggle note list" on:click={() => (sidebarOpen = !showSidebar)}>
         <svg viewBox="0 0 16 16"><line x1="2.5" y1="4" x2="13.5" y2="4" /><line x1="2.5" y1="8" x2="13.5" y2="8" /><line x1="2.5" y1="12" x2="13.5" y2="12" /></svg>
       </button>
-      <span class="title">{titleOf(current)}{#if current?.archived}<span class="arch"> archived</span>{/if}</span>
+      <span class="title">
+        {#each crumbs as c (c.id)}<button class="crumb" title="Open {titleOf(c)}" on:click={() => open(c.id)}>{titleOf(c)}</button><span class="sep">/</span>{/each}{titleOf(current)}{#if current?.archived}<span class="arch"> archived</span>{/if}
+      </span>
       <div class="modes" role="group" aria-label="View mode">
         {#each MODES as m}
           <button class:on={mode === m.id} title={m.title} on:click={() => setMode(m.id)}>{m.id}</button>
@@ -548,6 +714,7 @@
                 onSave={flush}
                 onBlur={flush}
                 onAction={openPickerAt}
+                onFiles={addFiles}
               />
             {:else}
               <p class="loading">loading the editor…</p>
@@ -580,7 +747,7 @@
     {:else}
       <div class="blank">
         <p>No notes yet.</p>
-        <button class="txt" on:click={newNote}>create one</button>
+        <button class="txt" on:click={() => newNote()}>create one</button>
       </div>
     {/if}
   </section>
@@ -853,6 +1020,96 @@
     line-height: 1.65;
     min-width: 0;
   }
+  /* the tree: one line per page, indented by depth */
+  .tree .row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding-left: calc(var(--depth, 0) * 14px);
+    border-radius: 6px;
+  }
+  .tree .row:hover {
+    background: color-mix(in srgb, var(--bg2) 50%, transparent);
+  }
+  .tree .row.active {
+    background: color-mix(in srgb, var(--hl1) 18%, transparent);
+  }
+  .tree .row.active .t {
+    color: var(--hl1);
+  }
+  .tree .item {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 4px;
+  }
+  .tree .item:hover {
+    background: none;
+  }
+  .tw {
+    flex: 0 0 18px;
+    height: 18px;
+    display: grid;
+    place-items: center;
+    border-radius: 4px;
+    color: var(--t1);
+  }
+  .tw:hover {
+    background: color-mix(in srgb, var(--bg2) 70%, transparent);
+    color: var(--hl1);
+  }
+  .tw svg {
+    width: 10px;
+    height: 10px;
+    fill: none;
+    stroke-width: 2;
+    stroke-linejoin: round;
+    transition: transform 0.12s;
+  }
+  .tw.open svg {
+    transform: rotate(90deg);
+  }
+  .tw.dot::after {
+    content: '';
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--t1) 60%, transparent);
+  }
+  .add {
+    flex: 0 0 18px;
+    height: 18px;
+    margin-right: 2px;
+    border-radius: 4px;
+    color: var(--t1);
+    font-size: 14px;
+    line-height: 1;
+    opacity: 0;
+  }
+  .row:hover .add,
+  .add:focus-visible {
+    opacity: 1;
+  }
+  .add:hover {
+    color: var(--hl1);
+    background: color-mix(in srgb, var(--bg2) 70%, transparent);
+  }
+  .side li.drop-inside .row {
+    box-shadow: inset 0 0 0 1px var(--hl1);
+    background: color-mix(in srgb, var(--hl1) 10%, transparent);
+  }
+  .crumb {
+    color: var(--t1);
+    font-weight: 400;
+  }
+  .crumb:hover {
+    color: var(--hl1);
+    text-decoration: underline;
+  }
+  .sep {
+    margin: 0 5px;
+    color: var(--t1);
+    font-weight: 400;
+  }
   .side li.dragging {
     opacity: 0.4;
   }
@@ -998,9 +1255,15 @@
     border-top: 1px dashed var(--bg2);
     margin: 1.2em 0;
   }
-  .md :global(img) {
+  .md :global(img),
+  .md :global(video) {
     max-width: 100%;
     border-radius: 6px;
+  }
+  .md :global(video) {
+    display: block;
+    max-height: 70vh;
+    background: #000;
   }
   /* accordions (<details>) in the reading view */
   .md :global(details) {

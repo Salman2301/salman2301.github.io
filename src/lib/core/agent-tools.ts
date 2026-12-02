@@ -213,7 +213,14 @@ function noteOut(n: Note, withBody = false) {
   if (n.archived) out.archived = true;
   const task = get(tasks).find((t) => t.noteId === n.id);
   if (task) out.task = task.no;
-  if (withBody) out.body = n.body;
+  const all = get(notes);
+  const parent = n.parentId ? all.find((x) => x.id === n.parentId) : undefined;
+  if (parent) out.parent = { id: parent.id, title: titleOf(parent) };
+  if (withBody) {
+    const kids = sortNotes(all.filter((x) => x.parentId === n.id));
+    if (kids.length) out.subPages = kids.map((x) => ({ id: x.id, title: titleOf(x) }));
+    out.body = n.body;
+  }
   return out;
 }
 /* ------------------------------------------------------------------ tools */
@@ -483,12 +490,13 @@ export const DATA_TOOLS: WebTool[] = [
   {
     name: 'create_note',
     title: 'Write a new note',
-    description: 'Create a markdown note. Its first line is its title, so start the body with "# Title".',
-    inputSchema: obj({ body: S('The note in markdown.'), space: SPACE }, ['body']),
+    description: 'Create a markdown note. Its first line is its title, so start the body with "# Title". With parent it becomes a sub-page of that note, in its space.',
+    inputSchema: obj({ body: S('The note in markdown.'), space: SPACE, parent: S('Id or title of the note to put it under, as a sub-page.') }, ['body']),
     execute: (a) => {
       const body = typeof a.body === 'string' ? a.body : '';
       if (!body.trim()) fail('body is required');
-      return { created: noteOut(createNote(body, spaceId(a.space))) };
+      const parent = str(a.parent) ? findNoteBy(a.parent) : undefined;
+      return { created: noteOut(createNote(body, spaceId(a.space), parent?.id)) };
     },
   },
   {

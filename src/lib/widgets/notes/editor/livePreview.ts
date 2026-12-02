@@ -113,6 +113,36 @@ class ChipWidget extends WidgetType {
   }
 }
 
+/** ![alt](https://...): the picture itself (or a player, for a video) in place of its markdown. */
+class ImageWidget extends WidgetType {
+  constructor(readonly url: string, readonly alt: string) {
+    super();
+  }
+  eq(other: ImageWidget) {
+    return other.url === this.url && other.alt === this.alt;
+  }
+  toDOM() {
+    const video = /\.(mp4|webm|mov|m4v)(?:[?#]|$)/i.test(this.url);
+    const el = document.createElement(video ? 'video' : 'img');
+    el.className = 'cm-lp-img';
+    el.setAttribute('src', this.url);
+    if (el instanceof HTMLVideoElement) {
+      el.controls = true;
+      el.preload = 'metadata';
+      el.playsInline = true;
+    } else {
+      el.alt = this.alt;
+      el.loading = 'lazy';
+    }
+    el.title = this.alt;
+    return el;
+  }
+  ignoreEvent() {
+    // clicks on a video's controls stay with the video
+    return true;
+  }
+}
+
 /* --------------------------------------------------------- decorations */
 
 const hide = Decoration.replace({});
@@ -214,6 +244,16 @@ function build(view: EditorView): DecorationSet {
                 out.push(hide.range(ref.from, marks[0].to));
                 out.push(hide.range(marks[1].from, ref.to));
               }
+            }
+            return false;
+          }
+          case 'Image': {
+            const url = node.getChild('URL');
+            const marks = node.getChildren('LinkMark');
+            const src = url ? doc.sliceString(url.from, url.to).trim() : '';
+            if (/^https:\/\//i.test(src) && !isActive(ref.from, ref.to)) {
+              const alt = marks.length >= 2 ? doc.sliceString(marks[0].to, marks[1].from) : '';
+              out.push(Decoration.replace({ widget: new ImageWidget(src, alt) }).range(ref.from, ref.to));
             }
             return false;
           }
@@ -429,6 +469,7 @@ export const editorTheme = EditorView.theme({
     borderRadius: '4px',
     backgroundColor: 'color-mix(in srgb, var(--bg2) 45%, transparent)',
   },
+  '.cm-lp-img': { display: 'inline-block', maxWidth: '100%', maxHeight: '60vh', borderRadius: '6px', verticalAlign: 'top', margin: '2px 0' },
   '.cm-lp-link': { color: 'var(--hl1)', textDecoration: 'underline', textDecorationColor: 'color-mix(in srgb, var(--hl1) 45%, transparent)', cursor: 'pointer' },
   '.cm-lp-quote': { borderLeft: '3px solid color-mix(in srgb, var(--hl1) 60%, var(--bg2))', paddingLeft: '12px !important', color: 'var(--t1)' },
   '.cm-lp-bullet': { display: 'inline-block', width: '1.1em', color: 'var(--hl1)', fontWeight: '700' },

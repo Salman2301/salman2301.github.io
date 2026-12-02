@@ -14,10 +14,15 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   }
 });
 
+/** An image whose address is a video (a screen recording in a note) plays as one. */
+const VIDEO_IMG = /<img\b[^>]*?\bsrc="(https:\/\/[^"]+?\.(?:mp4|webm|mov|m4v))"[^>]*>/gi;
+
 /** Markdown to sanitized HTML. */
 export function renderMarkdown(src: string): string {
   const html = DOMPurify.sanitize(marked.parse(src, { async: false }) as string);
-  return html.replace(/<li>(\s*)<input/g, '<li class="task">$1<input');
+  return html
+    .replace(/<li>(\s*)<input/g, '<li class="task">$1<input')
+    .replace(VIDEO_IMG, (_, url: string) => `<video controls preload="metadata" playsinline src="${url}"></video>`);
 }
 
 /** Toggle the n-th task checkbox ("- [ ]" / "- [x]") in the markdown source. */

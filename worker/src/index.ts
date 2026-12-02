@@ -9,6 +9,9 @@
  *   GET  /v1/revisions?limit=20  revision list, newest first
  *   GET  /v1/revisions/:rev      one older revision, to recover from a bad write
  *   POST /v1/signin-code         a one-time code for the connector's sign-in page
+ *   PUT  /v1/files?name=x.png    store a file for notes in R2 (see files.ts)
+ *   GET  /v1/files               this workspace's files; DELETE /v1/files/:id
+ *   GET  /f/:id/:name            a stored file, no token: its random id is the key
  *
  * Every call but /health needs `Authorization: Bearer <token>`. Two kinds work:
  *
@@ -26,6 +29,7 @@
  *   /oauth/register, /oauth/authorize, /oauth/token
  */
 
+import { serveFile, serveFiles } from './files';
 import { json, methodNotAllowed } from './http';
 import { serveMcp } from './mcp';
 import { accessWorkspace, isAccessToken, oauth, signinCode, unauthorized, wellKnown } from './oauth';
@@ -49,6 +53,7 @@ export default {
 
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
       if (url.pathname === '/health') return json({ ok: true, time: Date.now() }, 200, headers);
+      if (url.pathname.startsWith('/f/')) return await serveFile(request, env, url);
 
       if (url.pathname === '/mcp') {
         const token = bearer(request);
@@ -66,8 +71,10 @@ export default {
       }
 
       if (url.pathname === '/' || url.pathname === '') {
-        return json({ name: 's2301-sync', ok: true, endpoints: ['/v1/workspace', '/v1/revisions', '/v1/signin-code', '/mcp'] }, 200, headers);
+        return json({ name: 's2301-sync', ok: true, endpoints: ['/v1/workspace', '/v1/revisions', '/v1/signin-code', '/v1/files', '/mcp'] }, 200, headers);
       }
+
+      if (url.pathname === '/v1/files' || url.pathname.startsWith('/v1/files/')) return await serveFiles(request, env, url, ID, headers);
 
       if (url.pathname === '/v1/workspace') {
         if (request.method === 'GET') return await getWorkspace(env, ID, headers);
@@ -195,7 +202,7 @@ function cors(origin: string | null, env: Env): Headers {
   const allowed = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (origin && allowed.includes(origin)) {
     headers.set('Access-Control-Allow-Origin', origin);
-    headers.set('Access-Control-Allow-Methods', 'GET, PUT, POST, OPTIONS');
+    headers.set('Access-Control-Allow-Methods', 'GET, PUT, POST, DELETE, OPTIONS');
     headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
     headers.set('Access-Control-Max-Age', '86400');
   }
