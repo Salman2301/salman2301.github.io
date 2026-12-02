@@ -2,7 +2,7 @@
   import { isTouch } from '../../core/device';
   import { onDestroy, onMount, tick } from 'svelte';
   import type { Config } from '../../core/types';
-  import { renderMarkdown, toggleTask } from './markdown';
+  import { codeReady, renderMarkdown, toggleTask } from './markdown';
   import { addComment, ancestors, createNote, deleteComment, editComment, resolveComment, deleteNote, moveNote, notes, noteSpace, reorderNotes, setArchived, setParent, sortNotes, timeAgo, titleOf, togglePin, updateNote, type Note } from './store';
   import { activeSpace, spaceForNew, visibleIn } from '../../core/spaces';
   import DatePicker from '../../ui/DatePicker.svelte';
@@ -149,7 +149,7 @@
     draft = current.body;
     saved = true;
   }
-  $: html = mode === 'read' ? renderMarkdown(resolveForHtml(draft, $notes, $tasks)) : '';
+  $: html = mode === 'read' ? renderMarkdown(resolveForHtml(draft, $notes, $tasks), $codeReady) : '';
 
   // Chips in the editor show live task status and titles: redraw on changes.
   let chipTick = 0;
@@ -1538,6 +1538,33 @@
   .md :global(pre code) {
     padding: 0;
     background: none;
+  }
+  /* code colours (code.ts), in the editor and the read view: fixed hues
+     mixed with the theme's text colour, so they read on light and dark */
+  .notes :global(.code-keyword) {
+    color: var(--hl1);
+  }
+  .notes :global(.code-string) {
+    color: color-mix(in srgb, #22c55e 62%, var(--t2));
+  }
+  .notes :global(.code-number) {
+    color: color-mix(in srgb, #f59e0b 62%, var(--t2));
+  }
+  .notes :global(.code-function) {
+    color: color-mix(in srgb, #3b82f6 58%, var(--t2));
+  }
+  .notes :global(.code-type) {
+    color: color-mix(in srgb, #a855f7 58%, var(--t2));
+  }
+  .notes :global(.code-property) {
+    color: color-mix(in srgb, #06b6d4 40%, var(--t2));
+  }
+  .notes :global(.code-comment) {
+    color: var(--t1);
+    font-style: italic;
+  }
+  .notes :global(.code-punct) {
+    color: color-mix(in srgb, var(--t1) 70%, var(--t2));
   }
   .md :global(blockquote) {
     padding: 2px 12px;

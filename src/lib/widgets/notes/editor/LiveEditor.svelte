@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-  import { markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
-  import { LanguageSupport } from '@codemirror/language';
+  import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
+  import { syntaxHighlighting } from '@codemirror/language';
+  import { codeHighlighter, codeLanguage } from '../code';
   import { Compartment, EditorState } from '@codemirror/state';
   import { drawSelection, EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view';
   import { editorTheme, livePreview, markdownHighlight, mentionCompletion, refreshChips, wrapWith } from './livePreview';
@@ -46,10 +47,11 @@
       extensions: [
         history(),
         drawSelection(),
-        // Markdown with GFM (tasks, strikethrough, tables), without the embedded
-        // HTML / CSS / JS parsers markdown() brings, which notes do not need.
-        new LanguageSupport(markdownLanguage),
+        // Markdown with GFM (tasks, strikethrough, tables); fenced js / ts / py
+        // blocks are parsed as code and coloured. Our own keymap is below.
+        markdown({ base: markdownLanguage, codeLanguages: codeLanguage, addKeymap: false, completeHTMLTags: false, pasteURLAsLink: false }),
         markdownHighlight,
+        syntaxHighlighting(codeHighlighter),
         mode.of(liveMode(live)),
         selectionTools(),
         commentMarks(),

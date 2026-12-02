@@ -1,5 +1,22 @@
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
+import { writable } from 'svelte/store';
+
+/**
+ * The code highlighter (CodeMirror's parsers) loads on the first code block,
+ * not with the page; `codeReady` turns true then, so a view can render again.
+ */
+let code_: typeof import('./code') | null = null;
+let loading = false;
+export const codeReady = writable(false);
+function loadCode() {
+  if (loading) return;
+  loading = true;
+  import('./code').then((m) => {
+    code_ = m;
+    codeReady.set(true);
+  });
+}
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -20,6 +37,18 @@ marked.use({
       },
     },
   ],
+  // ```js / ```ts / ```py blocks in colour; other languages stay plain.
+  renderer: {
+    code(code: string, info: string | undefined) {
+      if (!code_) {
+        loadCode();
+        return false;
+      }
+      const html = code_.highlightToHtml(code.replace(/\n$/, ''), info ?? '');
+      if (html === null) return false;
+      return `<pre><code class="code-block">${html}</code></pre>\n`;
+    },
+  },
 });
 
 // Links open in a new tab; task-list checkboxes become clickable.
@@ -36,8 +65,11 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
 /** An image whose address is a video (a screen recording in a note) plays as one. */
 const VIDEO_IMG = /<img\b[^>]*?\bsrc="(https:\/\/[^"]+?\.(?:mp4|webm|mov|m4v))"[^>]*>/gi;
 
-/** Markdown to sanitized HTML. */
-export function renderMarkdown(src: string): string {
+/**
+ * Markdown to sanitized HTML. Pass `$codeReady` as the second argument so a
+ * reactive caller renders again, in colour, once the highlighter has loaded.
+ */
+export function renderMarkdown(src: string, _codeReady?: boolean): string {
   const html = DOMPurify.sanitize(marked.parse(src, { async: false }) as string);
   return html
     .replace(/<li>(\s*)<input/g, '<li class="task">$1<input')
