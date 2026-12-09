@@ -3,9 +3,12 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import type { Config } from '../../core/types';
   import { codeReady, renderMarkdown, toggleTask } from './markdown';
-  import { addComment, ancestors, createNote, deleteComment, editComment, resolveComment, deleteNote, moveNote, notes, noteSpace, reorderNotes, setArchived, setParent, sortNotes, timeAgo, titleOf, togglePin, updateNote, type Note } from './store';
+  import { addComment, ancestors, createNote, deleteComment, editComment, resolveComment, deleteNote, moveNote, notes, noteSpace, setArchived, setIcon, sortNotes, timeAgo, titleOf, togglePin, updateNote } from './store';
   import { activeSpace, spaceForNew, visibleIn } from '../../core/spaces';
   import DatePicker from '../../ui/DatePicker.svelte';
+  import NoteSidebar from './NoteSidebar.svelte';
+  import NoteIcon from './NoteIcon.svelte';
+  import IconPicker from './IconPicker.svelte';
   import { focusOn } from '../pomodoro/engine';
   import { dateToken, openMention, relabel, resolveForHtml, splitLabel, type MentionKind } from '../../core/mentions';
   import { friendlyDate, parseDate, relativeDay } from '../../core/dates';
@@ -49,7 +52,6 @@
 
   let width = 0;
   let fileInput: HTMLInputElement;
-  let search = '';
   let sidebarOpen: boolean | null = null; // null = automatic from width
   let confirmDelete = false;
   let confirmTimer: ReturnType<typeof setTimeout> | undefined;
@@ -64,69 +66,18 @@
   $: narrow = width > 0 && width < 560;
   $: showSidebar = sidebarOpen ?? (!narrow && width > 0);
   $: mode = toMode(config.mode);
-  $: searching = !!search.trim();
-  $: filtered = searching ? sorted.filter((n) => n.body.toLowerCase().includes(search.trim().toLowerCase())) : sorted;
 
   /* ------------------------------------------------------------ the tree */
 
-  // Sub-pages sit under their parent, like Notion's sidebar. A note whose
-  // parent is not in this list (another space, archived, deleted) shows at
-  // the top level. Which pages are open is kept per pane.
-  interface Row {
-    note: Note;
-    depth: number;
-    kids: number;
-  }
+  // Sub-pages sit under their parent (see NoteSidebar). Which pages are
+  // open, and which sidebar sections are closed, is kept per pane.
   $: expanded = new Set(Array.isArray(config.expanded) ? (config.expanded as string[]) : []);
-  $: parentKey = treeParents(sorted);
-  $: rows = searching ? filtered.map((note) => ({ note, depth: 0, kids: 0 })) : buildRows(sorted, parentKey, expanded);
-  $: byId = new Map($notes.map((n) => [n.id, n] as const));
-
-  /** Each note's parent in the tree: its parentId when that note is listed too, else '' (top level). */
-  function treeParents(list: Note[]): Map<string, string> {
-    const ids = new Map(list.map((n) => [n.id, n] as const));
-    const out = new Map<string, string>();
-    for (const n of list) {
-      let p = n.parentId && ids.has(n.parentId) ? n.parentId : '';
-      // a loop of parents (never made here, but data can come from anywhere) breaks at the notes in it
-      const seen = new Set<string>();
-      for (let up = p; up && ids.has(up) && !seen.has(up); up = ids.get(up)?.parentId ?? '') {
-        if (up === n.id) {
-          p = '';
-          break;
-        }
-        seen.add(up);
-      }
-      out.set(n.id, p);
-    }
-    return out;
-  }
-
-  function buildRows(list: Note[], parents: Map<string, string>, open: Set<string>): Row[] {
-    const kids = new Map<string, Note[]>();
-    for (const n of list) {
-      const p = parents.get(n.id) ?? '';
-      if (!kids.has(p)) kids.set(p, []);
-      kids.get(p)!.push(n);
-    }
-    const out: Row[] = [];
-    const walk = (n: Note, depth: number) => {
-      const mine = kids.get(n.id) ?? [];
-      out.push({ note: n, depth, kids: mine.length });
-      if (open.has(n.id)) for (const c of mine) walk(c, depth + 1);
-    };
-    for (const n of kids.get('') ?? []) walk(n, 0);
-    return out;
-  }
+  $: closedSections = Array.isArray(config.closedSections) ? (config.closedSections as string[]) : ['tasks'];
 
   function setExpanded(ids: Iterable<string>, on: boolean) {
     const next = new Set(expanded);
     for (const id of ids) on ? next.add(id) : next.delete(id);
     updateConfig({ expanded: [...next] });
-  }
-
-  function toggleOpen(id: string) {
-    setExpanded([id], !expanded.has(id));
   }
 
   // Opening a sub-page (from a link, the breadcrumb, a command) opens the pages above it.
@@ -586,87 +537,12 @@
     open(n.id);
   }
 
-  /* ------------------------------------------------------ reordering */
+  /* ------------------------------------------------------------- icon */
 
-  // Drag a note in the tree: the top or bottom edge of a row puts it before
-  // or after that note, the middle makes it a sub-page. From the keyboard,
-  // Mod+Shift+↑/↓ moves it among its siblings, Mod+Shift+→ puts it under the
-  // note above, Mod+Shift+← moves it out a level.
-  type Zone = 'before' | 'after' | 'inside';
-  let dragId: string | null = null;
-  let overId: string | null = null;
-  let overZone: Zone = 'before';
-
-  function onDragStart(e: DragEvent, id: string) {
-    dragId = id;
-    e.dataTransfer?.setData('text/plain', id);
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-  }
-
-  function onDragOver(e: DragEvent, id: string) {
-    if (!dragId) return;
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  let titlePicker: { x: number; y: number } | null = null;
+  function openTitlePicker(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const y = (e.clientY - r.top) / r.height;
-    overId = id;
-    overZone = y < 0.3 ? 'before' : y > 0.7 ? 'after' : 'inside';
-  }
-
-  /** The notes sharing a tree parent, in order. */
-  const siblingsOf = (parent: string) => sorted.filter((n) => (parentKey.get(n.id) ?? '') === parent).map((n) => n.id);
-
-  /** Put `id` under `parent` ('' = top level) at `index` among its new siblings. */
-  function place(id: string, parent: string, index: number) {
-    const node = byId.get(id);
-    if (!node) return;
-    if ((parentKey.get(id) ?? '') !== parent && !setParent(id, parent || undefined)) return;
-    const ids = siblingsOf(parent).filter((x) => x !== id);
-    ids.splice(Math.max(0, Math.min(index, ids.length)), 0, id);
-    reorderNotes(ids);
-  }
-
-  function onDrop(e: DragEvent) {
-    e.preventDefault();
-    if (dragId && overId && dragId !== overId) {
-      if (overZone === 'inside') {
-        place(dragId, overId, Infinity);
-        if (!expanded.has(overId)) setExpanded([overId], true);
-      } else {
-        const parent = parentKey.get(overId) ?? '';
-        const ids = siblingsOf(parent).filter((x) => x !== dragId);
-        place(dragId, parent, ids.indexOf(overId) + (overZone === 'after' ? 1 : 0));
-      }
-    }
-    endDrag();
-  }
-
-  function endDrag() {
-    dragId = null;
-    overId = null;
-  }
-
-  function onItemKey(e: KeyboardEvent, id: string) {
-    if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || searching) return;
-    const parent = parentKey.get(id) ?? '';
-    const ids = siblingsOf(parent);
-    const i = ids.indexOf(id);
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-      const j = i + (e.key === 'ArrowUp' ? -1 : 1);
-      if (i < 0 || j < 0 || j >= ids.length) return;
-      [ids[i], ids[j]] = [ids[j], ids[i]];
-      reorderNotes(ids);
-    } else if (e.key === 'ArrowRight') {
-      if (i < 1) return;
-      place(id, ids[i - 1], Infinity);
-      setExpanded([ids[i - 1]], true);
-    } else if (e.key === 'ArrowLeft') {
-      if (!parent) return;
-      const up = parentKey.get(parent) ?? '';
-      place(id, up, siblingsOf(up).indexOf(parent) + 1);
-    } else return;
-    e.preventDefault();
-    tick().then(() => (document.querySelector(`[data-note-item="${id}"]`) as HTMLElement | null)?.focus());
+    titlePicker = { x: r.left, y: r.bottom + 4 };
   }
 
   /* ------------------------------------------------------------- focus */
@@ -687,65 +563,22 @@
 
 <div class="notes" bind:clientWidth={width} data-pane={paneId}>
   {#if showSidebar}
-    <aside class="side" class:overlay={narrow}>
-      <div class="side-head">
-        <input class="search" placeholder="search notes" bind:value={search} aria-label="Search notes" spellcheck="false" />
-        <button class="icon-btn" title="New note" aria-label="New note" on:click={() => newNote()}>+</button>
-      </div>
-      <ul class="list" class:tree={!searching}>
-        {#each rows as { note: n, depth, kids } (n.id)}
-          <li
-            draggable={!searching}
-            style="--depth:{depth}"
-            class:dragging={dragId === n.id}
-            class:drop-before={overId === n.id && dragId !== n.id && overZone === 'before'}
-            class:drop-after={overId === n.id && dragId !== n.id && overZone === 'after'}
-            class:drop-inside={overId === n.id && dragId !== n.id && overZone === 'inside'}
-            on:dragstart={(e) => onDragStart(e, n.id)}
-            on:dragover={(e) => onDragOver(e, n.id)}
-            on:drop={onDrop}
-            on:dragend={endDrag}
-          >
-            {#if searching}
-              <button class="item" class:active={current?.id === n.id} data-note-item={n.id} on:click={() => open(n.id)}>
-                <span class="t">{#if n.pinned}<span class="pin">*</span>{/if}{titleOf(n)}</span>
-                <span class="m">{#if n.parentId && byId.get(n.parentId)}in {titleOf(byId.get(n.parentId))} · {/if}{timeAgo(n.updatedAt)}</span>
-              </button>
-            {:else}
-              <div class="row" class:active={current?.id === n.id}>
-                {#if kids}
-                  <button class="tw" class:open={expanded.has(n.id)} aria-label={expanded.has(n.id) ? 'Close' : 'Open'} aria-expanded={expanded.has(n.id)} on:click={() => toggleOpen(n.id)}>
-                    <svg viewBox="0 0 16 16"><path d="M6 4l4 4-4 4" /></svg>
-                  </button>
-                {:else}
-                  <span class="tw dot" aria-hidden="true" />
-                {/if}
-                <button
-                  class="item"
-                  data-note-item={n.id}
-                  title="{titleOf(n)} · {timeAgo(n.updatedAt)}{kids ? ` · ${kids} sub-page${kids === 1 ? '' : 's'}` : ''}. Drag to move or nest (Mod+Shift+arrows)"
-                  on:click={() => open(n.id)}
-                  on:keydown={(e) => onItemKey(e, n.id)}
-                >
-                  <span class="t">{#if n.pinned}<span class="pin">*</span>{/if}{titleOf(n)}</span>
-                </button>
-                <button class="add" title="Add a sub-page" aria-label="Add a sub-page to {titleOf(n)}" on:click={() => newNote(n.id)}>+</button>
-              </div>
-            {/if}
-          </li>
-        {/each}
-        {#if rows.length === 0}<li class="empty">{search ? 'no matches' : showArchived ? 'nothing archived here' : 'no notes in this space yet'}</li>{/if}
-      </ul>
-      <div class="side-foot">
-        {#if showArchived}
-          <button on:click={() => updateConfig({ archived: false, noteId: null })}>← notes</button>
-        {:else}
-          <button on:click={() => fileInput.click()}>import .md</button>
-          <button on:click={() => updateConfig({ archived: true, noteId: null })} title="Notes you archived, and notes of cleared tasks">archived{archivedCount ? ` (${archivedCount})` : ''}</button>
-        {/if}
-        <span>{sorted.length} {showArchived ? 'archived' : sorted.length === 1 ? 'note' : 'notes'}</span>
-      </div>
-    </aside>
+    <NoteSidebar
+      list={sorted}
+      all={$notes}
+      currentId={current?.id}
+      {expanded}
+      closed={closedSections}
+      {showArchived}
+      {archivedCount}
+      overlay={narrow}
+      onOpen={open}
+      onNew={newNote}
+      onExpand={setExpanded}
+      onSections={(c) => updateConfig({ closedSections: c })}
+      onImport={() => fileInput.click()}
+      onArchivedView={(on) => updateConfig({ archived: on, noteId: null })}
+    />
   {/if}
 
   <section class="main">
@@ -753,6 +586,9 @@
       <button class="icon-btn" title="Toggle note list" aria-label="Toggle note list" on:click={() => (sidebarOpen = !showSidebar)}>
         <svg viewBox="0 0 16 16"><line x1="2.5" y1="4" x2="13.5" y2="4" /><line x1="2.5" y1="8" x2="13.5" y2="8" /><line x1="2.5" y1="12" x2="13.5" y2="12" /></svg>
       </button>
+      {#if current}
+        <button class="title-ico" title="Change icon" aria-label="Change icon" on:click={openTitlePicker}><NoteIcon icon={current.icon} size={15} /></button>
+      {/if}
       <span class="title">
         {#each crumbs as c (c.id)}<button class="crumb" title="Open {titleOf(c)}" on:click={() => open(c.id)}>{titleOf(c)}</button><span class="sep">/</span>{/each}{titleOf(current)}{#if current?.archived}<span class="arch"> archived</span>{/if}
       </span>
@@ -976,6 +812,9 @@
       {/if}
     </div>
   {/if}
+  {#if titlePicker && current}
+    <IconPicker x={titlePicker.x} y={titlePicker.y} value={current.icon} on:pick={(e) => { if (current) setIcon([current.id], e.detail); titlePicker = null; }} on:close={() => (titlePicker = null)} />
+  {/if}
   <input class="hidden" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" bind:this={fileInput} on:change={importFile} />
 </div>
 
@@ -987,99 +826,10 @@
     color: var(--t2);
     font-size: 13px;
   }
-  .side {
-    display: flex;
-    flex-direction: column;
-    width: 220px;
-    flex: 0 0 220px;
-    border-right: 1px solid color-mix(in srgb, var(--bg2) 80%, transparent);
-    background: color-mix(in srgb, var(--bg2) 14%, var(--bg1));
-    min-height: 0;
-  }
-  .side.overlay {
-    position: absolute;
-    inset: 0 auto 0 0;
-    z-index: 5;
-    width: min(260px, 85%);
-    box-shadow: 12px 0 30px -12px rgba(0, 0, 0, 0.6);
-  }
-  .side-head {
-    display: flex;
-    gap: 4px;
-    padding: 8px;
-  }
-  .search {
-    flex: 1;
-    min-width: 0;
-    padding: 4px 8px;
-    border-radius: 6px;
-    border: 1px solid var(--bg2);
-    background: var(--bg1);
-    color: var(--t2);
-    font: inherit;
-    font-size: 12px;
-    outline: none;
-  }
-  .search:focus {
-    border-color: var(--hl1);
-  }
-  .list {
-    flex: 1;
-    overflow: auto;
-    margin: 0;
-    padding: 0 6px 6px;
-    list-style: none;
-  }
-  .item {
-    display: flex;
-    flex-direction: column;
-    width: 100%;
-    text-align: left;
-    padding: 6px 8px;
-    border-radius: 6px;
-    color: var(--t2);
-  }
-  .item:hover {
-    background: color-mix(in srgb, var(--bg2) 50%, transparent);
-  }
-  .item.active {
-    background: color-mix(in srgb, var(--hl1) 18%, transparent);
-  }
-  .item .t {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .item.active .t {
-    color: var(--hl1);
-  }
-  .pin {
-    color: var(--hl1);
-    margin-right: 4px;
-  }
-  .item .m,
-  .empty {
-    font-size: 11px;
-    color: var(--t1);
-  }
-  .empty {
-    padding: 8px;
-  }
   .arch {
     margin-left: 6px;
     font-size: 11px;
     color: var(--t1);
-  }
-  .side-foot {
-    display: flex;
-    justify-content: space-between;
-    padding: 6px 10px;
-    font-size: 11px;
-    color: var(--t1);
-    border-top: 1px dashed var(--bg2);
-  }
-  .side-foot button:hover {
-    color: var(--hl1);
   }
   .main {
     flex: 1;
@@ -1094,6 +844,18 @@
     padding: 6px 8px;
     border-bottom: 1px dashed color-mix(in srgb, var(--bg2) 80%, transparent);
     white-space: nowrap;
+  }
+  .title-ico {
+    flex: 0 0 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
+    color: var(--t1);
+  }
+  .title-ico:hover {
+    background: color-mix(in srgb, var(--bg2) 70%, transparent);
+    color: var(--t2);
   }
   .title {
     flex: 1;
@@ -1329,82 +1091,6 @@
     min-width: 0;
   }
   /* the tree: one line per page, indented by depth */
-  .tree .row {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    padding-left: calc(var(--depth, 0) * 14px);
-    border-radius: 6px;
-  }
-  .tree .row:hover {
-    background: color-mix(in srgb, var(--bg2) 50%, transparent);
-  }
-  .tree .row.active {
-    background: color-mix(in srgb, var(--hl1) 18%, transparent);
-  }
-  .tree .row.active .t {
-    color: var(--hl1);
-  }
-  .tree .item {
-    flex: 1;
-    min-width: 0;
-    padding: 4px 4px;
-  }
-  .tree .item:hover {
-    background: none;
-  }
-  .tw {
-    flex: 0 0 18px;
-    height: 18px;
-    display: grid;
-    place-items: center;
-    border-radius: 4px;
-    color: var(--t1);
-  }
-  .tw:hover {
-    background: color-mix(in srgb, var(--bg2) 70%, transparent);
-    color: var(--hl1);
-  }
-  .tw svg {
-    width: 10px;
-    height: 10px;
-    fill: none;
-    stroke-width: 2;
-    stroke-linejoin: round;
-    transition: transform 0.12s;
-  }
-  .tw.open svg {
-    transform: rotate(90deg);
-  }
-  .tw.dot::after {
-    content: '';
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--t1) 60%, transparent);
-  }
-  .add {
-    flex: 0 0 18px;
-    height: 18px;
-    margin-right: 2px;
-    border-radius: 4px;
-    color: var(--t1);
-    font-size: 14px;
-    line-height: 1;
-    opacity: 0;
-  }
-  .row:hover .add,
-  .add:focus-visible {
-    opacity: 1;
-  }
-  .add:hover {
-    color: var(--hl1);
-    background: color-mix(in srgb, var(--bg2) 70%, transparent);
-  }
-  .side li.drop-inside .row {
-    box-shadow: inset 0 0 0 1px var(--hl1);
-    background: color-mix(in srgb, var(--hl1) 10%, transparent);
-  }
   .crumb {
     color: var(--t1);
     font-weight: 400;
@@ -1417,18 +1103,6 @@
     margin: 0 5px;
     color: var(--t1);
     font-weight: 400;
-  }
-  .side li.dragging {
-    opacity: 0.4;
-  }
-  .side li.drop-before {
-    box-shadow: inset 0 2px 0 var(--hl1);
-  }
-  .side li.drop-after {
-    box-shadow: inset 0 -2px 0 var(--hl1);
-  }
-  .side li[draggable='true'] .item {
-    cursor: grab;
   }
   .space-pick {
     max-width: 120px;

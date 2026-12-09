@@ -18,6 +18,8 @@ export interface Note {
   parentId?: string;
   /** Comments on passages of the note (Google Docs style), newest last. */
   comments?: NoteComment[];
+  /** Its icon in the sidebar: an emoji, or a line icon name like "folder:blue" (see icons.ts). */
+  icon?: string;
 }
 
 /**
@@ -253,6 +255,63 @@ export function deleteNote(id: string) {
 /** Archive a note, or bring it back. */
 export function setArchived(id: string, on: boolean) {
   notes.update((list) => list.map((n) => (n.id !== id || !!n.archived === on ? n : on ? { ...n, archived: Date.now(), pinned: undefined } : { ...n, archived: undefined })));
+}
+
+/* ------------------------------------------------------------ many at once */
+
+/** Of `ids`, the ones none of whose parents are also in `ids` (moving those moves the rest). */
+export function topmost(ids: Iterable<string>, list: Note[] = get(notes)): string[] {
+  const set = new Set(ids);
+  return [...set].filter((id) => !ancestors(id, list).some((a) => set.has(a.id)));
+}
+
+/** Give notes an icon; an empty icon takes it away. */
+export function setIcon(ids: Iterable<string>, icon: string) {
+  const set = new Set(ids);
+  notes.update((list) =>
+    list.map((n) => {
+      if (!set.has(n.id) || (n.icon ?? '') === icon) return n;
+      const next = { ...n, icon };
+      if (!icon) delete next.icon;
+      return next;
+    }),
+  );
+}
+
+/** Pin or unpin notes. */
+export function setPinned(ids: Iterable<string>, on: boolean) {
+  const set = new Set(ids);
+  notes.update((list) => list.map((n) => (set.has(n.id) && !!n.pinned !== on ? { ...n, pinned: on || undefined } : n)));
+}
+
+/** Archive notes, or bring them back. */
+export function setArchivedMany(ids: Iterable<string>, on: boolean) {
+  for (const id of ids) setArchived(id, on);
+}
+
+/** Delete notes. The sub-pages of a deleted note that stay move up. */
+export function deleteNotes(ids: Iterable<string>) {
+  for (const id of ids) deleteNote(id);
+}
+
+/** Move notes (with their sub-pages) to a space. */
+export function moveNotes(ids: Iterable<string>, spaceId: string) {
+  for (const id of topmost(ids)) moveNote(id, spaceId);
+}
+
+/**
+ * Put notes under a new page titled `title`, which takes the place of the
+ * first of them. Returns the new page.
+ */
+export function groupNotes(ids: string[], title: string, icon?: string): Note | undefined {
+  const list = get(notes);
+  const top = topmost(ids, list);
+  const first = list.find((n) => n.id === top[0]);
+  if (!first) return undefined;
+  const page = createNote(`# ${title}\n`, first.spaceId, first.parentId);
+  notes.update((l) => l.map((n) => (n.id === page.id ? { ...n, order: (first.order ?? 0) - 0.0005, ...(icon ? { icon } : {}) } : n)));
+  for (const id of top) setParent(id, page.id);
+  return get(notes).find((n) => n.id === page.id);
 }
 
 export function togglePin(id: string) {

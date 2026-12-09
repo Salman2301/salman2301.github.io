@@ -18,22 +18,22 @@ await ev(`localStorage.setItem('s2301:notes:list', ${JSON.stringify(JSON.stringi
 await send('Page.reload');
 await sleep(2500);
 const runCmd = async (line) => { await ev(`(() => { const i = document.querySelector('.input-line input'); i.focus(); i.value = ${JSON.stringify(line)}; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`); await sleep(900); };
-const rows = () => ev(`[...document.querySelectorAll('.notes .list.tree li')].map((li) => (li.style.getPropertyValue('--depth') || '0') + ':' + li.querySelector('.item .t').textContent.trim())`);
+const rows = () => ev(`[...document.querySelectorAll('.notes .side ul.tree li')].map((li) => (li.style.getPropertyValue('--depth') || '0') + ':' + li.querySelector('.item .t').textContent.trim())`);
 const stored = () => ev(`JSON.parse(localStorage.getItem('s2301:notes:list'))`);
 const click = (sel) => ev(`document.querySelector(${JSON.stringify(sel)})?.click()`);
 
 await runCmd('open notes');
 let r = await rows();
 check('top-level pages only, sub-pages closed', JSON.stringify(r) === JSON.stringify(['0:Alpha', '0:Delta', '0:Echo', '0:Loop one', '0:Loop two']), JSON.stringify(r));
-check('a page with sub-pages has a toggle', (await ev(`document.querySelectorAll('.notes .list.tree .tw:not(.dot)').length`)) >= 1);
+check('a page with sub-pages has a toggle', (await ev(`document.querySelectorAll('.notes .side ul.tree button.tw').length`)) >= 1);
 
-await ev(`[...document.querySelectorAll('.notes .list.tree li')][0].querySelector('.tw').click()`); await sleep(300);
+await ev(`[...document.querySelectorAll('.notes .side ul.tree li')][0].querySelector('.tw').click()`); await sleep(300);
 r = await rows();
 check('opening Alpha shows Beta under it', r.slice(0, 3).join() === '0:Alpha,1:Beta,0:Delta', JSON.stringify(r));
 
 // open Gamma from a link in Echo, with Alpha closed again: its parents open and the breadcrumb shows them
-const openRow = (title) => ev(`[...document.querySelectorAll('.notes .list.tree .item')].find((x) => x.textContent.trim() === ${JSON.stringify(title)}).click()`);
-await ev(`[...document.querySelectorAll('.notes .list.tree li')][0].querySelector('.tw').click()`); await sleep(300);
+const openRow = (title) => ev(`[...document.querySelectorAll('.notes .side ul.tree .item')].find((x) => x.textContent.trim() === ${JSON.stringify(title)}).click()`);
+await ev(`[...document.querySelectorAll('.notes .side ul.tree li')][0].querySelector('.tw').click()`); await sleep(300);
 await openRow('Echo'); await sleep(800);
 await ev(`document.querySelector('.notes .cm-content .mention[data-id="c"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))`); await sleep(800);
 r = await rows();
@@ -44,13 +44,13 @@ check('live preview shows the image, not its markdown', (await ev(`!!document.qu
 await shot('notes-tree');
 
 // a sub-page from the + button
-await ev(`[...document.querySelectorAll('.notes .list.tree li')].find((li) => li.textContent.includes('Delta')).querySelector('.add').click()`); await sleep(500);
+await ev(`[...document.querySelectorAll('.notes .side ul.tree li')].find((li) => li.textContent.includes('Delta')).querySelector('.add').click()`); await sleep(500);
 let list = await stored();
 const kid = list.find((n) => n.parentId === 'd');
 check('+ makes a sub-page of that note', !!kid, JSON.stringify(list.map((n) => [n.id, n.parentId])));
 
 // keyboard: Echo under Delta, then back out
-const key = (title, k) => ev(`(() => { const b = [...document.querySelectorAll('.notes .list.tree .item')].find((x) => x.textContent.trim() === ${JSON.stringify(title)}); b.focus(); b.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, metaKey: true, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })); })()`);
+const key = (title, k) => ev(`(() => { const b = [...document.querySelectorAll('.notes .side ul.tree .item')].find((x) => x.textContent.trim() === ${JSON.stringify(title)}); b.focus(); b.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, metaKey: true, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })); })()`);
 await key('Echo', 'ArrowRight'); await sleep(300);
 list = await stored();
 check('Mod+Shift+→ nests a page under the one above', list.find((n) => n.id === 'e')?.parentId === 'd', JSON.stringify(list.find((n) => n.id === 'e')));
@@ -69,8 +69,8 @@ list = await stored();
 check('deleting a page moves its sub-pages up a level', !list.some((n) => n.id === 'b') && list.find((n) => n.id === 'c')?.parentId === 'a', JSON.stringify(list.map((n) => [n.id, n.parentId])));
 
 // search is a flat list with the parent named
-await ev(`(() => { const i = document.querySelector('.notes .search'); i.value = 'Gamma'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`); await sleep(300);
-check('search lists matches flat, with their parent', (await ev(`[...document.querySelectorAll('.notes .list:not(.tree) .item')].find((b) => b.textContent.includes('Gamma'))?.querySelector('.m').textContent`))?.startsWith('in Alpha'), await ev(`document.querySelector('.notes .list .item')?.textContent`));
+await ev(`(() => { const i = document.querySelector('.notes .search input'); i.value = 'Gamma'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`); await sleep(300);
+check('search lists matches flat, with their parent', (await ev(`[...document.querySelectorAll('.notes .side ul:not(.tree) .item')].find((b) => b.textContent.includes('Gamma'))?.querySelector('.m').textContent`))?.startsWith('in Alpha'), await ev(`document.querySelector('.notes .side .item')?.textContent`));
 
 check('no errors in the console', !logs.some((l) => /EXC|console.error/.test(l)), logs.join('\n'));
 console.log(fail ? `\n${fail} FAILED` : '\nALL PASSED');

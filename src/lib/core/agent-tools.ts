@@ -1,5 +1,6 @@
 import { get } from 'svelte/store';
-import { addComment, createNote, deleteComment, deleteNote, resolveComment, moveNote, noteSpace, notes, setArchived, sortNotes, titleOf, togglePin, updateNote, type Note } from '../widgets/notes/store';
+import { addComment, createNote, deleteComment, deleteNote, resolveComment, moveNote, noteSpace, notes, setArchived, setIcon, setParent, sortNotes, titleOf, togglePin, updateNote, type Note } from '../widgets/notes/store';
+import { ICON_COLORS, ICON_NAMES, normalizeIcon } from '../widgets/notes/icons';
 import { snapshot } from './backup';
 import { resolveDateWord, ymd } from './dates';
 import { reminders } from './reminders';
@@ -210,6 +211,7 @@ function noteOut(n: Note, withBody = false) {
     length: n.body.length,
   };
   if (n.pinned) out.pinned = true;
+  if (n.icon) out.icon = n.icon;
   if (n.archived) out.archived = true;
   const task = get(tasks).find((t) => t.noteId === n.id);
   if (task) out.task = task.no;
@@ -249,6 +251,17 @@ function tagList(value: unknown): string[] {
   return [...new Set(raw.map(cleanTag).filter(Boolean))];
 }
 const SPACE = S('Space name (a named group of tasks and notes), for example Inbox.');
+const ICON = S(
+  `Icon in the sidebar: an emoji, or a line icon (${ICON_NAMES.join(', ')}), optionally with a colour after a colon (${Object.keys(ICON_COLORS).join(', ')}), like "folder:blue". An empty text removes it.`,
+);
+
+function iconArg(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const { icon, error } = normalizeIcon(value);
+  if (error) fail(error);
+  return icon ?? '';
+}
+
 export const DATA_TOOLS: WebTool[] = [
   {
     name: 'get_overview',
@@ -502,19 +515,22 @@ export const DATA_TOOLS: WebTool[] = [
     name: 'create_note',
     title: 'Write a new note',
     description: 'Create a markdown note. Its first line is its title, so start the body with "# Title". With parent it becomes a sub-page of that note, in its space.',
-    inputSchema: obj({ body: S('The note in markdown.'), space: SPACE, parent: S('Id or title of the note to put it under, as a sub-page.') }, ['body']),
+    inputSchema: obj({ body: S('The note in markdown.'), space: SPACE, parent: S('Id or title of the note to put it under, as a sub-page.'), icon: ICON }, ['body']),
     execute: (a) => {
       const body = typeof a.body === 'string' ? a.body : '';
       if (!body.trim()) fail('body is required');
+      const icon = iconArg(a.icon);
       const parent = str(a.parent) ? findNoteBy(a.parent) : undefined;
-      return { created: noteOut(createNote(body, spaceId(a.space), parent?.id)) };
+      const n = createNote(body, spaceId(a.space), parent?.id);
+      if (icon) setIcon([n.id], icon);
+      return { created: noteOut(findNoteBy(n.id)) };
     },
   },
   {
     name: 'update_note',
     title: 'Change a note',
     description:
-      'Change a note. body with mode "replace" swaps the whole text, "append" adds to the end, "prepend" adds right under the title. space moves it to another space, pinned pins or unpins it, archived archives it or brings it back. For a small change inside a long note, use edit_note instead.',
+      'Change a note. body with mode "replace" swaps the whole text, "append" adds to the end, "prepend" adds right under the title. space moves it to another space, pinned pins or unpins it, archived archives it or brings it back, parent puts it under another note as a sub-page ("" for the top level), icon sets its sidebar icon. For a small change inside a long note, use edit_note instead.',
     inputSchema: obj(
       {
         note: S('Note id or title.'),
@@ -523,6 +539,8 @@ export const DATA_TOOLS: WebTool[] = [
         space: SPACE,
         pinned: { type: 'boolean', description: 'Pin the note to the top of the list, or unpin it.' },
         archived: { type: 'boolean', description: 'true archives the note (it leaves the note list), false brings it back.' },
+        parent: S('Id or title of the note to put it under, as a sub-page; "" moves it to the top level. Its sub-pages go with it.'),
+        icon: ICON,
       },
       ['note'],
     ),
@@ -537,8 +555,14 @@ export const DATA_TOOLS: WebTool[] = [
         const next =
           mode === 'append' ? `${n.body.replace(/\s+$/, '')}\n\n${body}` : mode === 'prepend' ? `${first}\n\n${body}\n${rest.join('\n').replace(/^\n+/, '\n')}` : body;
         updateNote(n.id, next);
-      } else if (a.space === undefined && a.pinned === undefined && a.archived === undefined) {
-        fail('give body, space, pinned or archived');
+      } else if (a.space === undefined && a.pinned === undefined && a.archived === undefined && a.parent === undefined && a.icon === undefined) {
+        fail('give body, space, pinned, archived, parent or icon');
+      }
+      const icon = iconArg(a.icon);
+      if (icon !== undefined) setIcon([n.id], icon);
+      if (typeof a.parent === 'string') {
+        const parent = a.parent.trim() ? findNoteBy(a.parent) : undefined;
+        if (!setParent(n.id, parent?.id)) fail(`cannot put "${titleOf(n)}" under "${titleOf(parent)}": that note is the note itself or one of its sub-pages`);
       }
       if (space) moveNote(n.id, space);
       if (typeof a.pinned === 'boolean' && !!n.pinned !== a.pinned) togglePin(n.id);
