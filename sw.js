@@ -11,8 +11,8 @@
  * - everything else (radio streams, embeds, news): straight to the network
  */
 
-const VERSION = 'dde447bb02b4';
-const PRECACHE = /** @type {string[]} */ (["/","/assets/index.5bb667f0.js","/assets/LiveEditor.53431fb4.js","/assets/code.d0d530d3.js","/assets/LiveEditor.bbbda5eb.css","/assets/index.1b841fef.css","/css/global.css","/favicon.ico","/icons/apple-touch-icon.png","/icons/icon-192.png","/icons/icon-512.png","/icons/icon.svg","/icons/maskable-512.png","/manifest.webmanifest"]);
+const VERSION = '81736970571e';
+const PRECACHE = /** @type {string[]} */ (["/","/assets/index.8b958968.js","/assets/LiveEditor.b43cf3fa.js","/assets/code.d0d530d3.js","/assets/LiveEditor.bbbda5eb.css","/assets/index.0eb2a0c3.css","/css/global.css","/favicon.ico","/icons/apple-touch-icon.png","/icons/icon-192.png","/icons/icon-512.png","/icons/icon.svg","/icons/maskable-512.png","/manifest.webmanifest"]);
 const CACHE = `s2301-${VERSION}`;
 const FONTS = 's2301-fonts';
 
