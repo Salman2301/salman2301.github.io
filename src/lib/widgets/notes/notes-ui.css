@@ -11,7 +11,13 @@
   --sel: #3b82f6;
   --sel-bg: color-mix(in srgb, var(--sel) 22%, transparent);
   --focus: color-mix(in srgb, var(--t2) 60%, transparent);
+  /* the ring a focused row (or the list's edge) gets from the keyboard */
+  --ring: #60a5fa;
   --danger: #f87171;
+}
+/* light themes: a darker red, 4.5:1 on white (theme.ts sets data-scheme) */
+:root[data-scheme='light'] .notes {
+  --danger: #dc2626;
 }
 .notes svg {
   fill: none;
@@ -68,9 +74,14 @@
   background: rgb(0 0 0 / 0.45);
   cursor: default;
 }
-.notes .split-handle:is([data-hovering], [data-dragging], :focus-visible) {
+.notes .split-handle:is([data-hovering], [data-dragging]) {
   background: var(--hl1);
   box-shadow: 0 0 0 1px var(--hl1);
+}
+/* focus from the keyboard: a ring; focus a press left behind (data-pointer) shows nothing */
+.notes .split-handle:focus-visible:not([data-pointer], [data-hovering], [data-dragging]) {
+  background: var(--ring);
+  box-shadow: 0 0 0 1px var(--ring);
 }
 .notes .main {
   flex: 1;
@@ -299,8 +310,11 @@
 .notes .side.dragging .row {
   cursor: grabbing;
 }
-.notes .side .row:hover {
-  background: color-mix(in srgb, var(--bg2) 50%, transparent);
+/* only a real hover: on touch, :hover sticks to the last row tapped */
+@media (hover: hover) {
+  .notes .side .row:hover {
+    background: color-mix(in srgb, var(--bg2) 50%, transparent);
+  }
 }
 /* the open note: the accent, plus a bar at its left edge and a bold title, so
    it stays apart from the (blue) selection in themes whose accent is blue too */
@@ -327,11 +341,30 @@
   background: var(--sel-bg);
 }
 .notes .side .row[data-selected][data-current] {
-  background: color-mix(in srgb, var(--sel) 22%, color-mix(in srgb, var(--hl1) 12%, transparent));
+  /* selected wins the fill; the bar and the title still say it is the open note */
+  background: var(--sel-bg);
 }
 .notes .side [data-slot='tree-item']:focus-visible > .row {
-  outline: 1px solid var(--focus);
-  outline-offset: -1px;
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+/* a menu open for a row (or its rename) marks it like a hover */
+.notes .side .row:is([data-menu-open], [data-renaming]):not([data-selected], [data-current]) {
+  background: color-mix(in srgb, var(--bg2) 60%, transparent);
+}
+/* the inline rename field takes the title's place */
+.notes .side .rename {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 20px;
+  margin: 0 4px 0 2px;
+  padding: 0 5px;
+  border: 1px solid var(--ring);
+  border-radius: 4px;
+  background: var(--bg1);
+  color: var(--t2);
+  font: inherit;
+  outline: none;
 }
 .notes .side .row[data-dragging] {
   opacity: 0.4;
@@ -504,9 +537,29 @@
 .notes .side:not(.touch) .row:is(:hover, [data-menu-open]) .m {
   display: none;
 }
-/* a search result's "in <parent> · time" gives the title most of the row */
-.notes .side .in-search .m {
-  max-width: 28%;
+/* a search result: the title on its own line, "in <parent> · time" smaller under it */
+.notes .side .in-search .row {
+  height: auto;
+  min-height: 34px;
+  padding-block: 3px;
+}
+.notes .side .tm {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.notes .side .tm .t {
+  flex: none;
+}
+.notes .side .tm .m {
+  display: block !important;
+  max-width: none;
+  padding: 0 0 0 2px;
+  font-size: 10px;
+  text-align: left;
+  opacity: 0.85;
 }
 @container side-list (max-width: 200px) {
   .notes .side .m {
@@ -613,10 +666,25 @@
   justify-content: space-between;
   margin-bottom: 5px;
 }
+.notes .bulk .cw {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
 .notes .bulk .c {
+  flex: none;
   color: color-mix(in srgb, var(--sel) 70%, var(--t2));
   font-weight: 700;
   font-size: 12px;
+}
+.notes .bulk .ch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t1);
+  font-size: 10.5px;
 }
 .notes .bulk .x {
   font-size: 11px;
@@ -626,8 +694,9 @@
   color: var(--t2);
 }
 .notes .acts {
+  /* one row at the default width: "Move…" gives way before the icons wrap */
   display: flex;
-  gap: 2px;
+  gap: 1px;
 }
 .notes .acts .a {
   position: relative;
@@ -644,11 +713,19 @@
   outline: none;
 }
 .notes .acts .a.move {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   justify-content: flex-start;
   white-space: nowrap;
   overflow: hidden;
+}
+.notes .acts .a.move [data-slot='select-value'] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.notes .acts .a:not(.move) {
+  flex: none;
 }
 .notes .acts .a:hover,
 .notes .acts .a.on,
@@ -889,7 +966,7 @@
 
 /* ------------------------------------------------------------ popups */
 
-.notes :is(.pop-menu, .pop-list, .pop-icon, .pop-group, .dlg) {
+.notes :is(.pop-menu, .pop-list, .pop-icon, .pop-group, .pop-move, .dlg) {
   margin: 0;
   padding: 4px;
   border-radius: 9px;
@@ -900,7 +977,7 @@
   box-shadow: 0 14px 40px -10px rgba(0, 0, 0, 0.7);
   transition: opacity 0.1s, transform 0.1s;
 }
-.notes :is(.pop-menu, .pop-list, .pop-icon, .pop-group):is([data-starting-style], [data-ending-style]) {
+.notes :is(.pop-menu, .pop-list, .pop-icon, .pop-group, .pop-move):is([data-starting-style], [data-ending-style]) {
   opacity: 0;
   transform: translateY(-2px);
 }
@@ -946,6 +1023,76 @@
   margin: 4px 6px;
   background: var(--bg2);
 }
+/* the right-click menus: an icon on the left, the shortcut on the right */
+.notes .pop-menu.ctx {
+  min-width: 220px;
+  /* the room the side it opens on has: the whole window's height from the pointer (it moves up to fit) */
+  max-height: var(--available-height, 560px);
+}
+.notes .pop-menu .mi {
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+  display: grid;
+  place-items: center;
+  margin-left: -3px;
+  color: var(--t1);
+}
+.notes .pop-menu .mi svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.8;
+}
+.notes .pop-menu [data-highlighted] .mi {
+  color: var(--t2);
+}
+.notes .pop-menu [data-destructive] .mi,
+.notes .pop-menu [data-destructive][data-highlighted] {
+  color: var(--danger);
+}
+.notes .pop-menu [data-destructive][data-highlighted] {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+.notes .pop-menu [data-slot='menu-shortcut'] {
+  /* ⌘↩ as text, not as an emoji ↩ */
+  font-variant-emoji: text;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  margin-left: auto;
+  padding-left: 18px;
+  color: var(--t1);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+}
+/* fingers: taller items, and no key hints (there are no keys) */
+@media (pointer: coarse) {
+  .notes .pop-menu :is([data-slot='menu-item'], [data-slot='menu-trigger']) {
+    height: 40px;
+    font-size: 14px;
+  }
+  .notes .pop-menu [data-slot='menu-shortcut'] {
+    display: none;
+  }
+}
+.notes .pop-list .si {
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+  margin-left: -4px;
+  stroke-width: 2;
+}
+.notes .pop-list [data-slot='select-item'][data-disabled] {
+  opacity: 0.55;
+}
+.notes :is(.pop-menu, .pop-list) .ml {
+  padding: 5px 10px 3px;
+  color: var(--t1);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: default;
+}
 .notes .tip {
   padding: 3px 7px;
   border-radius: 5px;
@@ -962,6 +1109,69 @@
   padding: 8px;
   width: 240px;
 }
+/* "move to page": a search field over the space's pages, as a tree */
+.notes .pop-move {
+  padding: 8px;
+  width: 260px;
+}
+.notes .pop-move .move-q {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--bg2);
+  background: var(--bg1);
+  color: var(--t2);
+  font: inherit;
+  outline: none;
+}
+.notes .pop-move .move-q:focus {
+  border-color: var(--ring);
+}
+.notes .pop-move .move-list {
+  max-height: 260px;
+  overflow: auto;
+}
+.notes .pop-move .move-opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px 0 calc(8px + var(--d, 0) * 14px);
+  border-radius: 5px;
+  color: var(--t2);
+  cursor: default;
+}
+.notes .pop-move .move-opt[data-active] {
+  background: color-mix(in srgb, var(--bg2) 80%, transparent);
+}
+.notes .pop-move .move-opt[data-here] {
+  opacity: 0.5;
+}
+.notes .pop-move .move-opt .t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notes .pop-move .move-opt .m {
+  font-size: 10.5px;
+  color: var(--t1);
+}
+.notes .pop-move svg.ni {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  stroke-width: 1.8;
+  color: var(--t1);
+}
+.notes .pop-move .empty {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--t1);
+}
 .notes .pop-title {
   margin: 0 0 6px;
   font-size: 11px;
@@ -969,6 +1179,14 @@
   color: var(--t1);
   text-transform: uppercase;
   letter-spacing: 0.06em;
+}
+/* it names the note: as written, on one line */
+.notes .pop-move .pop-title {
+  text-transform: none;
+  letter-spacing: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .notes .group-form {
   display: flex;

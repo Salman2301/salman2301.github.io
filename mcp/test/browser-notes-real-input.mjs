@@ -1,8 +1,10 @@
 // The notes sidebar driven by real input (CDP Input.dispatchMouseEvent /
 // dispatchKeyEvent), not synthetic DOM events: range selection, Cmd-click,
 // Shift+arrows, dragging notes to reorder and nest (one or a selection),
-// resizing the sidebar, the row menu, the icon popover and the confirm
-// before a bulk delete. Run after `vite build` with `vite preview` on 4317:
+// resizing the sidebar, the row menu, the icon popover, the confirm
+// before a bulk delete, and the right-click menus (a row, a selection, the
+// empty list, a section header) with rename, duplicate, copy link, move to
+// page, move out, expand all, and a search that keeps a hidden selection. Run after `vite build` with `vite preview` on 4317:
 //   cat browser-header.mjs browser-notes-real-input.mjs > /tmp/x.mjs && node /tmp/x.mjs <outdir>
 await send('Page.navigate', { url: 'http://localhost:4317/' });
 await sleep(2500);
@@ -37,7 +39,7 @@ async function dragFrom(from, to, steps = 12) {
   await mouse('mouseReleased', to.x, to.y);
   await sleep(400);
 }
-const KEYS = { ArrowDown: 40, ArrowUp: 38, ArrowRight: 39, ArrowLeft: 37, Escape: 27, ' ': 32, Enter: 13, Delete: 46, a: 65 };
+const KEYS = { ArrowDown: 40, ArrowUp: 38, ArrowRight: 39, ArrowLeft: 37, Escape: 27, ' ': 32, Enter: 13, Delete: 46, Backspace: 8, F2: 113, F10: 121, a: 65 };
 async function press(key, modifiers = 0) {
   const code = key === ' ' ? 'Space' : key.length === 1 ? `Key${key.toUpperCase()}` : key;
   const base = { key, code, windowsVirtualKeyCode: KEYS[key], modifiers };
@@ -302,6 +304,267 @@ await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, dev
 await sleep(1200);
 check('a window resize keeps the list width in px', Math.abs(wSmall - wBefore) <= 2 && Math.abs((await sideWidth()) - wBefore) <= 2, `${wBefore} -> ${wSmall} -> ${await sideWidth()}`);
 check('and saves no new width', (await savedWidth()) === savedBefore, `${savedBefore} -> ${await savedWidth()}`);
+
+// ---- right-click menus: a row, several selected rows, the empty list, a section header
+{
+  const t3 = Date.now();
+  const n3 = (id, title, order, ago, extra = {}) => ({ id, body: `# ${title}\n\ntext`, createdAt: t3, updatedAt: t3 - ago * 1000, order, ...extra });
+  const seed3 = [
+    n3('r', 'Root', 0, 90), n3('r1', 'Child one', 0, 90, { parentId: 'r' }), n3('r2', 'Child two', 1, 90, { parentId: 'r' }), n3('r2a', 'Grand', 0, 90, { parentId: 'r2' }),
+    n3('m', 'Mover', 1, 90), n3('k', 'Keeper', 2, 90), n3('q', 'Quick', 3, 90), n3('s1', 'Sun', 4, 90), n3('s2', 'Moon', 5, 90), n3('s3', 'Star', 6, 90),
+    n3('lt', 'A very long title that goes on and on past sixty characters so it must end with an ellipsis', 7, 1),
+  ];
+  await ev(`localStorage.setItem('s2301:notes:list', ${JSON.stringify(JSON.stringify(seed3))})`);
+  await send('Page.reload');
+  await sleep(3000);
+  if (!(await ev(`!!document.querySelector('.notes')`))) await runCmd('open notes');
+  await sleep(500);
+  await ev(`(() => { window.__copied = null; navigator.clipboard.writeText = async (t) => { window.__copied = t; }; })()`);
+}
+const rightClick = async (x, y) => {
+  await move(x, y);
+  await mouse('mousePressed', x, y, { button: 'right', buttons: 2 });
+  await mouse('mouseReleased', x, y, { button: 'right', buttons: 0 });
+  await sleep(450);
+};
+const rowMenuAt = async (title) => { const p = await row(title); await rightClick(p.x, p.y); return p; };
+const menuTexts = () => ev(`[...document.querySelectorAll('.notes [data-slot="menu-content"][data-open] :is([data-slot="menu-item"], [data-slot="menu-trigger"])')].map((x) => [...x.childNodes].filter((c) => !(c.dataset && /icon|shortcut/.test(c.dataset.slot ?? ''))).map((c) => c.textContent).join('').trim())`);
+const pick = async (txt) => { const p = await menuItem(txt); if (!p) return false; await clickAt(p.x, p.y); await sleep(350); return true; };
+const visibleTitles = () => ev(`[...document.querySelectorAll('.notes .side .tree.pages [data-slot="tree-label"] .t')].map((x) => x.textContent.trim())`);
+const insertText = (text) => send('Input.insertText', { text });
+
+// the row menu opens at the pointer, with icons, groups and shortcut hints
+let p0 = await rowMenuAt('Mover');
+const p0Menu = async () => { await rowMenuAt('Mover'); };
+let items = await menuTexts();
+const rect = await ev(`(() => { const r = document.querySelector('.notes [data-slot="menu-content"][data-open]').getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
+check('right-click opens the row menu at the pointer', Math.abs(rect.x - p0.x) <= 12 && Math.abs(rect.y - p0.y) <= 12, JSON.stringify([rect, p0]));
+const want = ['Open', 'Open in new pane', 'New sub-page', 'Rename', 'Duplicate', 'Change icon…', 'Copy link', 'Export .md', 'Pin', 'Move to page…', 'Move to space', 'Archive', 'Delete…'];
+check('the row menu lists every action', JSON.stringify(items) === JSON.stringify(want), JSON.stringify(items));
+check('each item has an icon', (await ev(`(() => { const m = document.querySelector('.notes [data-slot="menu-content"][data-open]'); return [...m.querySelectorAll(':scope > [data-slot="menu-item"], :scope > [data-slot="menu-trigger"]')].every((i) => i.querySelector('.mi svg path')); })()`)) === true);
+check('shortcut hints show on the right', (await ev(`[...document.querySelectorAll('.notes [data-slot="menu-content"][data-open] [data-slot="menu-shortcut"]')].length`)) >= 5);
+check('separators split it into groups', (await ev(`document.querySelectorAll('.notes [data-slot="menu-content"][data-open] > [data-slot="menu-separator"]').length`)) >= 4);
+check('Delete… is red', (await ev(`getComputedStyle([...document.querySelectorAll('.notes [data-slot="menu-content"][data-open] [data-slot="menu-item"]')].find((x) => x.textContent.includes('Delete')) ).color`)) === 'rgb(248, 113, 113)');
+check('a menu opened by the pointer highlights nothing yet', (await ev(`document.querySelectorAll('.notes [data-slot="menu-content"][data-open] [data-highlighted]').length`)) === 0);
+await shot('build-row-menu', { x: 0, y: 0, width: 760, height: 800 });
+await press('Escape');
+await sleep(300);
+
+// a long menu by a row halfway down the window: whole, moved up to fit, not cut short
+{
+  const r = await row('Root');
+  await rightClick(r.x, 500);
+  const m = await ev(`(() => { const m = document.querySelector('.notes [data-slot="menu-content"][data-open]'); const r = m.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, sh: m.scrollHeight, ch: m.clientHeight }; })()`);
+  check('a right-click low in the window shows the whole menu', m.sh <= m.ch + 1 && m.top >= 0 && m.bottom <= 800, JSON.stringify(m));
+  await press('Escape');
+  await sleep(300);
+}
+
+// Shift+F10 on a focused row: the menu opens below or above the row, never over it, and its first item has focus
+{
+  const r = await row('Star');
+  await clickAt(r.x, r.y);
+  await press('F10', SHIFT);
+  await sleep(700);
+  const m = await ev(`(() => { const m = document.querySelector('.notes [data-slot="menu-content"][data-open]'); const r = m.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, sh: m.scrollHeight, ch: m.clientHeight, hl: m.querySelector('[data-highlighted]')?.textContent.trim() ?? '' }; })()`);
+  const side = await ev(`document.querySelector('.notes .side').getBoundingClientRect().right`);
+  check('Shift+F10 opens the row menu without covering the row', m.bottom <= r.top + 1 || m.top >= r.top + r.h - 1 || m.left >= side - 4, JSON.stringify([m, r]));
+  check('whole, with the first item focused', m.sh <= m.ch + 1 && m.hl.startsWith('Open'), JSON.stringify(m));
+  await press('Escape');
+  await sleep(300);
+  check('Esc puts focus back on that row', (await ev(`document.activeElement?.dataset?.row`)) === 'pages:s3', await ev(`document.activeElement?.outerHTML.slice(0, 80)`));
+}
+await p0Menu();
+
+// Rename: the title turns into a field; Enter saves it as the note's first line
+await pick('Rename');
+await sleep(200);
+check('Rename puts a field in the row, focused', (await ev(`document.activeElement?.matches('.notes .side input.rename')`)) === true, await ev(`document.activeElement?.outerHTML.slice(0, 80)`));
+await insertText('Moved and renamed');
+await shot('build-rename', { x: 0, y: 0, width: 760, height: 420 });
+await press('Enter');
+await sleep(400);
+check('Enter saves the new title as the first line', (await stored()).find((n) => n.id === 'm')?.body.split('\n')[0] === '# Moved and renamed', JSON.stringify((await stored()).find((n) => n.id === 'm')));
+check('and focus is back on the row', (await ev(`document.activeElement?.dataset?.row`)) === 'pages:m');
+// Esc cancels a rename
+await rowMenuAt('Moved and renamed');
+await pick('Rename');
+await sleep(200);
+await insertText('Not this');
+await press('Escape');
+await sleep(300);
+check('Esc cancels a rename', (await stored()).find((n) => n.id === 'm')?.body.startsWith('# Moved and renamed\n'));
+// F2 renames from the keyboard
+await press('F2');
+await sleep(250);
+check('F2 starts a rename too', (await ev(`document.activeElement?.matches('.notes .side input.rename')`)) === true);
+await press('Escape');
+
+// Duplicate: a copy right after it, same parent
+await rowMenuAt('Keeper');
+await pick('Duplicate');
+await sleep(300);
+let s3 = await stored();
+const dup = s3.find((n) => n.body.startsWith('# Keeper (copy)\n'));
+check('Duplicate makes "Keeper (copy)" with the same text', !!dup && dup.body.endsWith('text') && !dup.parentId, JSON.stringify(dup));
+let vt = await visibleTitles();
+check('the copy sits right after the original', vt.indexOf('Keeper (copy)') === vt.indexOf('Keeper') + 1, JSON.stringify(vt));
+
+// Copy link: the mention form, and a toast
+await rowMenuAt('Quick');
+await pick('Copy link');
+await sleep(300);
+check('Copy link writes @[Quick](note:q)', (await ev(`window.__copied`)) === '@[Quick](note:q)', await ev(`window.__copied`));
+check('and says so in a toast', /Link copied/.test(await ev(`document.querySelector('.toasts')?.textContent ?? ''`)));
+
+// Move to page: a searchable list without the note and its sub-pages
+await rowMenuAt('Root');
+await pick('Move to page…');
+await sleep(300);
+let opts = await ev(`[...document.querySelectorAll('.notes .pop-move[data-open] .move-opt .t')].map((x) => x.textContent.trim())`);
+check('Move to page lists pages, not the note or its sub-pages', opts[0] === 'Top level' && !opts.some((o) => ['Root', 'Child one', 'Child two', 'Grand'].includes(o)) && opts.includes('Quick'), JSON.stringify(opts));
+check('its search field has focus', (await ev(`document.activeElement?.matches('.notes .pop-move input')`)) === true);
+await shot('build-move-page', { x: 0, y: 0, width: 760, height: 620 });
+await press('Escape');
+await sleep(300);
+await rowMenuAt('Quick');
+await pick('Move to page…');
+await sleep(300);
+await insertText('roo');
+await sleep(200);
+await press('Enter');
+await sleep(500);
+check('picking Root moves Quick under it', (await stored()).find((n) => n.id === 'q')?.parentId === 'r', JSON.stringify((await stored()).find((n) => n.id === 'q')));
+
+// Move out: one level up, right after its parent
+await rowMenuAt('Quick');
+items = await menuTexts();
+check('a sub-page offers Move out', items.includes('Move out'), JSON.stringify(items));
+await pick('Move out');
+await sleep(400);
+check('Move out puts it after its parent', !(await stored()).find((n) => n.id === 'q')?.parentId && (await topTitles()).indexOf('Quick') === (await topTitles()).indexOf('Root') + 1, JSON.stringify(await topTitles()));
+
+// Expand all / collapse all sub-pages, at every depth
+await rowMenuAt('Root');
+await pick('Expand all sub-pages');
+await sleep(400);
+vt = await visibleTitles();
+check('Expand all sub-pages opens every level', vt.includes('Child one') && vt.includes('Grand'), JSON.stringify(vt));
+await rowMenuAt('Root');
+await pick('Collapse all sub-pages');
+await sleep(400);
+vt = await visibleTitles();
+check('Collapse all sub-pages closes them', !vt.includes('Child one') && !vt.includes('Grand'), JSON.stringify(vt));
+
+// several selected: the menu says how many and acts on all of them
+await clickRow('Sun');
+await clickRow('Star', SHIFT);
+check('three selected', (await selectedTitles()).length === 3, JSON.stringify(await selectedTitles()));
+await rowMenuAt('Moon');
+items = await menuTexts();
+check('the menu starts with "3 notes"', (await ev(`document.querySelector('.notes [data-slot="menu-content"][data-open] .ml')?.textContent.trim()`)) === '3 notes');
+check('and has only actions for many', !items.includes('Open in new pane') && !items.includes('Rename') && !items.includes('Duplicate') && items.includes('Group into new page…') && items.includes('Archive 3') && items.includes('Delete 3…'), JSON.stringify(items));
+await shot('build-multi-menu', { x: 0, y: 0, width: 760, height: 800 });
+await pick('Archive 3');
+await sleep(400);
+s3 = await stored();
+check('Archive 3 archives all three', ['s1', 's2', 's3'].every((id) => !!s3.find((n) => n.id === id).archived), JSON.stringify(s3.map((n) => [n.id, !!n.archived])));
+
+// a right-click outside the selection selects just that row (Finder)
+await clickRow('Keeper', META);
+await clickRow('Quick', META);
+await rowMenuAt('Root');
+check('right-click outside the selection selects just that row', JSON.stringify(await selectedTitles()) === JSON.stringify(['Root']), JSON.stringify(await selectedTitles()));
+await press('Escape');
+await sleep(200);
+await press('Escape');
+await sleep(200);
+check('Esc closes the menu, then clears the selection', (await selectedTitles()).length === 0 && !(await menuOpen()));
+
+// the empty list below the rows
+const below = await ev(`(() => { const l = document.querySelector('.notes .side .list').getBoundingClientRect(); return { x: l.left + l.width / 2, y: l.bottom - 20 }; })()`);
+await rightClick(below.x, below.y);
+items = await menuTexts();
+check('right-click on the empty list opens its menu', JSON.stringify(items) === JSON.stringify(['New page', 'Import .md…', 'Expand all', 'Collapse all', 'Show archived (3)', 'Select all']), JSON.stringify(items));
+await shot('build-empty-menu', { x: 0, y: 0, width: 760, height: 800 });
+const before = (await stored()).length;
+await pick('New page');
+await sleep(600);
+check('New page from it makes a note', (await stored()).length === before + 1);
+
+// a section header
+const pagesHead = await box('.notes .side .sec-head[data-sec="pages"] .sec-label');
+await rightClick(pagesHead.x, pagesHead.y);
+items = await menuTexts();
+check('right-click on a section header opens its menu', JSON.stringify(items) === JSON.stringify(['Collapse section', 'New page', 'Expand all sub-pages', 'Collapse all sub-pages']), JSON.stringify(items));
+await shot('build-section-menu', { x: 0, y: 0, width: 760, height: 520 });
+await pick('Collapse section');
+await sleep(400);
+check('Collapse section closes Pages', !(await ev(`!!document.querySelector('.notes .side .tree.pages')`)));
+await rightClick(pagesHead.x, pagesHead.y);
+await pick('Expand section');
+await sleep(400);
+check('Expand section opens it again', !!(await ev(`!!document.querySelector('.notes .side .tree.pages')`)));
+
+// a search keeps a selection it hides
+await clickRow('Keeper', META);
+await clickRow('Quick', META);
+const searchBox = await box('.notes .side .search input');
+await clickAt(searchBox.x, searchBox.y);
+await insertText('keep');
+await sleep(400);
+check('a search keeps the hidden selection', (await ev(`document.querySelector('.notes .bulk .c')?.textContent.trim()`)) === '2 selected', await ev(`document.querySelector('.notes .bulk')?.textContent`));
+check('and says how many it hides', /1 hidden by search/.test(await ev(`document.querySelector('.notes .bulk .ch')?.textContent ?? ''`)), await ev(`document.querySelector('.notes .bulk')?.textContent`));
+await shot('build-search-hidden', { x: 0, y: 0, width: 760, height: 800 });
+const clearX = await box('.notes .side .search-clear');
+await clickAt(clearX.x, clearX.y);
+await sleep(400);
+check('the search is cleared', (await ev(`document.querySelector('.notes .side .search input').value`)) === '');
+check('clearing the search shows both still selected', JSON.stringify((await selectedTitles()).sort()) === JSON.stringify(['Keeper', 'Quick']), JSON.stringify(await selectedTitles()));
+await ev(`document.querySelector('.notes .side .search input').focus()`);
+await press('Escape');
+await sleep(300);
+check('Esc in the empty search field clears the selection', (await selectedTitles()).length === 0 && !(await ev(`!!document.querySelector('.notes .bulk')`)), JSON.stringify(await selectedTitles()));
+await clickRow('Keeper', META);
+await clickRow('Quick', META);
+
+// Esc after a popover closed still clears the selection
+const groupBtn = await box('.notes .bulk [aria-label="Group"]');
+await clickAt(groupBtn.x, groupBtn.y);
+await sleep(300);
+check('the Group popover opens', !!(await ev(`!!document.querySelector('.notes .pop-group[data-open]')`)));
+check('and leaves the selection count in view', await ev(`(() => { const p = document.querySelector('.notes .pop-group[data-open]').getBoundingClientRect(); const c = document.querySelector('.notes .bulk .c').getBoundingClientRect(); return p.bottom <= c.top || p.top >= c.bottom || p.right <= c.left || p.left >= c.right; })()`));
+await press('Escape');
+await sleep(300);
+check('Esc closes it', !(await ev(`!!document.querySelector('.notes .pop-group[data-open]')`)));
+await press('Escape');
+await sleep(300);
+check('a second Esc clears the selection', (await selectedTitles()).length === 0 && !(await ev(`!!document.querySelector('.notes .bulk')`)));
+
+// focus comes back to the row after the delete dialog
+await rowMenuAt('Keeper (copy)');
+await pick('Delete…');
+await sleep(400);
+check('Delete… asks first', !!(await ev(`!!document.querySelector('.notes [data-slot="alert-dialog-content"][data-open]')`)));
+await press('Escape');
+await sleep(500);
+check('after the dialog, focus is back on the row', (await ev(`document.activeElement?.dataset?.row`)) === `pages:${dup.id}`, await ev(`document.activeElement?.outerHTML.slice(0, 80)`));
+
+// a right-click while the icon popover is open closes it and opens the menu
+const icoE = await ev(`(() => { const l = [...document.querySelectorAll('.notes .side .tree.pages [data-slot="tree-label"]')].find((x) => x.querySelector('.t').textContent.trim() === 'Keeper'); const r = l.querySelector('.ico').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+await clickAt(icoE.x, icoE.y);
+await sleep(300);
+check('the icon popover is open', !!(await ev(`!!document.querySelector('.notes .pop-icon[data-open]')`)));
+await rowMenuAt('Root');
+check('right-click then closes it and opens the menu', !(await ev(`!!document.querySelector('.notes .pop-icon[data-open]')`)) && (await menuOpen()));
+await press('Escape');
+await sleep(300);
+
+// Open in new pane: a second notes pane on that note
+await rowMenuAt('Mover'.replace('Mover', 'Moved and renamed'));
+await pick('Open in new pane');
+await sleep(1200);
+check('Open in new pane opens a second notes pane on it', (await ev(`document.querySelectorAll('.notes').length`)) === 2 && (await ev(`[...document.querySelectorAll('.notes .bar .title')].map((x) => x.textContent.trim()).includes('Moved and renamed')`)), await ev(`[...document.querySelectorAll('.notes .bar .title')].map((x) => x.textContent.trim()).join('|')`));
 
 check('no errors in the console', !logs.some((l) => /EXC|console.error/.test(l)), logs.join('\n'));
 console.log(fail ? `\n${fail} FAILED` : '\nALL PASSED');

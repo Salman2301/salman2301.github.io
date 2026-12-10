@@ -131,6 +131,8 @@ export function applyTheme(name: ThemeName) {
   s.setProperty('--t1', t1);
   s.setProperty('--t2', t2);
   document.documentElement.style.colorScheme = isLight(bg1) ? 'light' : 'dark';
+  // lets CSS pick a shade by the kind of theme (light-dark() would need color-scheme set in a stylesheet)
+  document.documentElement.dataset.scheme = isLight(bg1) ? 'light' : 'dark';
   applyFavicon(bg1, hl1);
 }
 

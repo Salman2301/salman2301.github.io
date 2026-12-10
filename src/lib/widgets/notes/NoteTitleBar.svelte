@@ -15,7 +15,7 @@
   import IconPicker from './IconPicker.svelte';
   import NoteIcon from './NoteIcon.svelte';
   import TipButton from './TipButton.svelte';
-  import { notes, noteSpace, setIcon, titleOf, type Note } from './store';
+  import { fullTitleOf, notes, noteSpace, setIcon, type Note } from './store';
 
   type Mode = 'live' | 'source' | 'read';
   interface Props {
@@ -32,7 +32,8 @@
     onArchive: (on: boolean) => void;
     onComments: () => void;
     onExport: () => void;
-    onDelete: () => void;
+    /** Delete this note (the one the dialog named, even if another is open by then). */
+    onDelete: (id: string) => void;
   }
   let { current = undefined, crumbs, mode, showComments, openComments, onToggleList, onOpen, onMode, onMove, onPin, onArchive, onComments, onExport, onDelete }: Props = $props();
 
@@ -44,7 +45,7 @@
 
   const tip = createTooltipController<string>();
   const iconPop = createPopoverController();
-  const confirmDelete = createConfirm<string>();
+  const confirmDelete = createConfirm<{ id: string; title: string }>();
   let barEl = $state<HTMLElement>();
   /** Below this the bar has no room for the mode and space controls (see notes-ui.css), so "…" has them. */
   let barW = $state(1000);
@@ -53,7 +54,10 @@
   const popupRoot = $derived(barEl?.closest('.notes') ?? undefined);
 
   async function askDelete() {
-    if (current && (await confirmDelete(titleOf(current)))) onDelete();
+    if (!current) return;
+    // the note asked about, not whichever is open when the answer comes
+    const id = current.id;
+    if (await confirmDelete({ id, title: fullTitleOf(current) })) onDelete(id);
   }
 
   function runMore(v: string) {
@@ -93,7 +97,7 @@
     <span class="title empty">no note open</span>
   {:else}
   <span class="title">
-    {#each crumbs as c (c.id)}<Button class="crumb" title="Open {titleOf(c)}" onclick={() => onOpen(c.id)}>{titleOf(c)}</Button><span class="sep">/</span>{/each}{titleOf(current)}{#if current?.archived}<span class="arch"> archived</span>{/if}
+    {#each crumbs as c (c.id)}<Button class="crumb" title="Open {fullTitleOf(c)}" onclick={() => onOpen(c.id)}>{fullTitleOf(c)}</Button><span class="sep">/</span>{/each}{fullTitleOf(current)}{#if current?.archived}<span class="arch"> archived</span>{/if}
   </span>
   {/if}
   <SegmentedControl class="modes" aria-label="View mode" value={mode} onValueChange={(v) => v && onMode(v as Mode)}>
@@ -157,10 +161,10 @@
   <AlertDialog container={popupRoot} controller={confirmDelete.controller}>
     <AlertDialogBackdrop class="dlg-backdrop" />
     <AlertDialogContent class="dlg">
-      {#snippet children(s: DialogContentState<string>)}
-        <AlertDialogTitle class="dlg-title">Delete “{s.payload ?? ''}”?</AlertDialogTitle>
+      {#snippet children(s: DialogContentState<{ id: string; title: string }>)}
+        <AlertDialogTitle class="dlg-title">Delete “{s.payload?.title ?? ''}”?</AlertDialogTitle>
         <AlertDialogDescription class="dlg-text"
-          >{current && $notes.some((n) => n.parentId === current?.id) ? 'Its sub-pages move up a level. ' : ''}This can't be undone here.</AlertDialogDescription
+          >{s.payload && $notes.some((n) => n.parentId === s.payload?.id) ? 'Its sub-pages move up a level. ' : ''}This can't be undone here.</AlertDialogDescription
         >
         <div class="dlg-row">
           <AlertDialogClose class="dlg-btn">Cancel</AlertDialogClose>

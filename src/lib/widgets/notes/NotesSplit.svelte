@@ -64,12 +64,23 @@
 
   const handleEl = () => group?.querySelector<HTMLElement>('[data-slot="resizable-handle"]');
 
-  /** A press on the edge (or within its hit area, which reaches past it) leaves it focused, so the arrow keys work next. */
+  /** A press on the edge (or within its hit area, which reaches past it) leaves it focused, so the arrow keys work next.
+   *  Focus from a press shows no ring (data-pointer): only the keyboard's does. */
   function onDown(e: PointerEvent) {
     if (e.button !== 0) return;
     setTimeout(() => {
       const h = handleEl();
-      if (h && (h.matches('[data-dragging], [data-hovering]') || h.contains(e.target as Node))) h.focus({ preventScroll: true });
+      if (h && (h.matches('[data-dragging], [data-hovering]') || h.contains(e.target as Node))) {
+        h.dataset.pointer = '';
+        h.focus({ preventScroll: true });
+        const clear = () => {
+          delete h.dataset.pointer;
+          h.removeEventListener('blur', clear);
+          h.removeEventListener('keydown', clear);
+        };
+        h.addEventListener('blur', clear);
+        h.addEventListener('keydown', clear);
+      }
     }, 0);
   }
 
@@ -89,6 +100,10 @@
       <ResizableHandle
         class="split-handle"
         aria-label="Resize the note list"
+        aria-valuenow={Math.round(shown)}
+        aria-valuemin={MIN}
+        aria-valuemax={Math.max(MIN, Math.min(MAX, total - MAIN_MIN))}
+        aria-valuetext="{Math.round(shown)} pixels"
         title="Drag to resize, double-click to reset"
         ondblclick={reset}
       />

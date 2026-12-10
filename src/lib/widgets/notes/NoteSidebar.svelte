@@ -6,10 +6,12 @@
 
 <script lang="ts">
   // The notes sidebar, built from UI SDK parts: a Tree per section (in a
-  // Collapsible), a row Menu, an icon Popover, a bulk Toolbar and an
-  // AlertDialog to confirm deletes. Selection is kept here, over every
-  // section, so Shift+click ranges follow what the list shows.
+  // Collapsible), one right-click Menu (for a row, a section header or the
+  // empty list), an icon Popover, a "move to page" Popover, a bulk Toolbar
+  // and an AlertDialog to confirm deletes. Selection is kept here, over
+  // every section, so Shift+click ranges follow what the list shows.
   import { onDestroy, tick, untrack } from 'svelte';
+  import { get } from 'svelte/store';
   import { bindDrag, bindDragPreview, bindHold, createAutoScroll, dragThreshold, type DragPreview } from '@ui-sdk/core';
   import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle, createConfirm } from '@ui-sdk/svelte/alert-dialog';
   import type { DialogContentState } from '@ui-sdk/svelte/dialog';
@@ -17,18 +19,20 @@
   import { Checkbox, CheckboxIndicator } from '@ui-sdk/svelte/checkbox';
   import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/svelte/collapsible';
   import { Input, InputClear, InputGroup } from '@ui-sdk/svelte/input';
-  import { Menu, MenuContent, MenuItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, createMenuController, type MenuContentState } from '@ui-sdk/svelte/menu';
+  import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIcon, MenuSeparator, MenuShortcut, MenuSub, MenuSubContent, MenuSubTrigger, createMenuController, type MenuContentState } from '@ui-sdk/svelte/menu';
   import { Popover, PopoverContent, PopoverTitle, createPopoverController, type PopoverContentState } from '@ui-sdk/svelte/popover';
-  import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui-sdk/svelte/select';
+  import { Select, SelectContent, SelectGroup, SelectGroupLabel, SelectItem, SelectTrigger, SelectValue } from '@ui-sdk/svelte/select';
   import { Toolbar, ToolbarButton } from '@ui-sdk/svelte/toolbar';
   import { Tooltip, TooltipContent, createTooltipController, type TooltipContentState } from '@ui-sdk/svelte/tooltip';
   import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel } from '@ui-sdk/svelte/tree';
   import { isTouch } from '../../core/device';
+  import { notify } from '../../core/notify';
   import { projects, tasks } from '../../core/tasks';
   import IconPicker from './IconPicker.svelte';
   import NoteIcon from './NoteIcon.svelte';
   import TipButton from './TipButton.svelte';
-  import { deleteNotes, descendantIds, groupNotes, moveNotes, placeNotes, reorderNotes, setArchivedMany, setIcon, setPinned, timeAgo, titleOf, topmost, type Note } from './store';
+  import { LINE_ICONS } from './icons';
+  import { deleteNotes, descendantIds, duplicateNote, fullTitleOf, groupNotes, moveNotes, noteSpace, notes, placeNotes, reorderNotes, setArchivedMany, setIcon, setPinned, timeAgo, titleOf, topmost, type Note } from './store';
 
   interface Props {
     /** The notes of this view (the space's notes, or its archived ones), sorted. */
@@ -52,6 +56,14 @@
     onArchivedView?: (on: boolean) => void;
     /** Close the list shown over the editor (overlay only). */
     onClose?: () => void;
+    /** Open a note in a new notes pane beside this one. */
+    onOpenNewPane?: (id: string) => void;
+    /** Give a note a new title (the open note's goes through its editor). */
+    onRename?: (id: string, title: string) => void;
+    /** Download a note as .md. */
+    onExport?: (id: string) => void;
+    /** Save the open note's draft now, before reading notes from the store. */
+    onFlush?: () => void;
   }
   let {
     list = [],
@@ -70,9 +82,14 @@
     onImport = () => {},
     onArchivedView = () => {},
     onClose = () => {},
+    onOpenNewPane = () => {},
+    onRename = () => {},
+    onExport = () => {},
+    onFlush = () => {},
   }: Props = $props();
 
   const touch = isTouch();
+  const uid = $props.id();
   // read once and dropped: it is only for this remount, and a closed pane leaves nothing behind
   const saved = untrack(() => {
     const s = stateKey ? kept.get(stateKey) : undefined;
@@ -128,6 +145,9 @@
     walk('');
     return out;
   });
+
+  /** Top-level task notes: in the Task notes section, not in the Pages tree. */
+  const looseIds = $derived(showArchived ? new Set<string>() : new Set((kidsOf.get('') ?? []).filter((n) => taskNoteIds.has(n.id)).map((n) => n.id)));
 
   /** Each note's parent in the tree: its parentId when that note is listed too, else '' (top level). */
   function treeParents(notes: Note[]): Map<string, string> {
@@ -248,12 +268,15 @@
     if (stateKey) kept.set(stateKey, { selected, search, anchor });
   });
 
-  // Only what shows stays selected: a search, a collapsed branch or section
-  // drops the notes it hides, so a bulk action never reaches unseen notes.
+  // A search, a collapsed branch or section hides rows but keeps them selected
+  // (as Finder does); the bar says how many of them are hidden. Only notes
+  // that leave this view (deleted, archived, moved away) leave the selection.
+  const listIds = $derived(new Set(list.map((n) => n.id)));
   $effect(() => {
-    if ([...selected].some((id) => !visibleIds.has(id))) selected = new Set([...selected].filter((id) => visibleIds.has(id)));
+    if ([...selected].some((id) => !listIds.has(id))) selected = new Set([...selected].filter((id) => listIds.has(id)));
   });
   const selectedNotes = $derived(list.filter((n) => selected.has(n.id)));
+  const hiddenSelected = $derived(selectedNotes.filter((n) => !visibleIds.has(n.id)).length);
   const allPinned = $derived(selectedNotes.length > 0 && selectedNotes.every((n) => n.pinned));
 
   function toggleSelect(id: string, key: string) {
@@ -304,7 +327,7 @@
     if (e.defaultPrevented || !own(e)) return;
     // the Tree's own press would toggle the row; this list opens it instead
     e.preventDefault();
-    if ((e.target as Element).closest('button')) return; // a button in the row did its own thing
+    if ((e.target as Element).closest('button, input')) return; // a button in the row did its own thing
     if (held?.key === key && performance.now() - held.at < 1000) {
       held = null; // the click that ends a long press, which already selected
       return;
@@ -335,7 +358,7 @@
   }
 
   function rowKey(e: KeyboardEvent, sec: Section, row: Row) {
-    if (!own(e)) return;
+    if (!own(e) || (e.target as Element).closest('input')) return;
     const id = row.note.id;
     const mod = e.metaKey || e.ctrlKey;
     const claim = () => {
@@ -369,6 +392,15 @@
       claim();
       anchor = { key: row.key, base: new Set() };
       onOpen(id);
+    } else if (e.key === 'Enter' && mod) {
+      claim();
+      onOpenNewPane(id);
+    } else if (e.key === 'F2') {
+      claim();
+      startRename(id, row.key);
+    } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'd') {
+      claim();
+      duplicate(id);
     } else if (mod && e.key.toLowerCase() === 'a') {
       claim();
       selected = new Set(visible.map((r) => r.note.id));
@@ -380,8 +412,7 @@
       askDelete(selected.size ? [...selected] : [id]);
     } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       claim();
-      const r = (e.currentTarget as HTMLElement).querySelector('[data-slot="tree-label"]')?.getBoundingClientRect();
-      openRowMenu(id, row.key, r ? { x: r.left + 24, y: r.bottom } : undefined);
+      openRowMenu(id, row.key, labelEl(row.key), true);
     }
   }
 
@@ -464,8 +495,8 @@
   const ROW_DRAG = 6;
 
   function startDrag(e: PointerEvent, n: Note, key: string) {
-    if (searching || e.button !== 0 || e.pointerType === 'touch') return;
-    if ((e.target as Element).closest('button, [data-slot="tree-indicator"]')) return;
+    if (searching || renaming?.key === key || e.button !== 0 || e.pointerType === 'touch') return;
+    if ((e.target as Element).closest('button, input, [data-slot="tree-indicator"]')) return;
     const el = e.currentTarget as HTMLElement;
     let preview: DragPreview | undefined;
     let scroll: ReturnType<typeof createAutoScroll> | undefined;
@@ -532,64 +563,192 @@
     // land (below the pinned block); the pinned ones go to the end of that block.
     const pinned = ids.map((i) => !!byId.get(i)?.pinned);
     const allPinnedDrag = pinned.every(Boolean);
-    const sib = siblingsOf(parentKey.get(id) ?? '').filter((x) => !ids.includes(x));
+    // over the rows the Pages tree shows: top-level task notes have a section of their own
+    const parent = parentKey.get(id) ?? '';
+    const sib = siblingsOf(parent).filter((x) => !ids.includes(x) && !(parent === '' && looseIds.has(x)));
     const P = sib.filter((x) => byId.get(x)?.pinned).length;
     let pos = sib.indexOf(id) + (zone === 'after' ? 1 : 0);
     pos = allPinnedDrag ? Math.min(pos, P) : Math.max(pos, P);
     return pos < sib.length ? { id: sib[pos], zone: 'before' } : { id: sib[sib.length - 1], zone: 'after' };
   }
 
+  /* ------------------------------------------------------------ focus */
+
+  /**
+   * Put focus back on a row after something took it away (a dialog, a popup,
+   * a bulk action that removed the bar): `prefer`'s row if it still shows,
+   * else the row now at the place `prefer` had, else the range anchor, the
+   * first selected row or the open note's. So Esc and the arrows work next.
+   */
+  function restoreFocus(prefer?: string) {
+    const at = prefer ? visible.findIndex((r) => r.key === prefer) : -1;
+    tick().then(() =>
+      setTimeout(() => {
+        const a = document.activeElement;
+        // a popup or dialog that opened meanwhile keeps it
+        if (a?.closest('[data-slot$="-content"][data-open]') || (renaming && a?.matches('input.rename'))) return;
+        const keys = visible.map((r) => r.key);
+        const key =
+          (prefer && keys.includes(prefer) ? prefer : undefined) ??
+          (at >= 0 && keys.length ? keys[Math.min(at, keys.length - 1)] : undefined) ??
+          (anchor && keys.includes(anchor.key) ? anchor.key : undefined) ??
+          visible.find((r) => selected.has(r.note.id))?.key ??
+          visible.find((r) => r.note.id === currentId)?.key ??
+          keys[0];
+        if (key) rowEl(key)?.focus({ preventScroll: false });
+      }, 0),
+    );
+  }
+
+  /** Esc anywhere in the list (the bulk bar, after a popup closed) clears the selection. */
+  function onSideKey(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || !selected.size) return;
+    if ((e.target as Element).closest('input, textarea')) return;
+    e.preventDefault();
+    clearSelection();
+    restoreFocus();
+  }
+
   /* ------------------------------------------------------------ actions */
 
   const confirmDelete = createConfirm<{ count: number; title: string; names: string; kids: boolean }>();
 
-  async function askDelete(ids: string[]) {
+  async function askDelete(ids: string[], from?: string) {
     if (!ids.length) return;
-    const titles = ids.map((id) => `“${titleOf(byId.get(id))}”`);
+    const titles = ids.map((id) => `“${fullTitleOf(byId.get(id))}”`);
     const names = titles.length > 3 ? `${titles.slice(0, 3).join(', ')} and ${titles.length - 3} more` : titles.join(', ');
     const kids = all.some((n) => n.parentId && ids.includes(n.parentId) && !ids.includes(n.id));
-    const ok = await confirmDelete({ count: ids.length, title: titleOf(byId.get(ids[0])), names, kids });
-    if (!ok) return;
-    deleteNotes(ids);
-    clearSelection();
+    const focusKey = from ?? anchor?.key;
+    const ok = await confirmDelete({ count: ids.length, title: fullTitleOf(byId.get(ids[0])), names, kids });
+    if (ok) {
+      deleteNotes(ids);
+      clearSelection();
+    }
+    restoreFocus(focusKey);
   }
 
-  /** A row's menu acts on the whole selection when the row is part of it. */
-  const targets = (id: string) => (selected.has(id) && selected.size > 1 ? [...selected] : [id]);
+  /** What a row's menu acts on: the whole selection when the row is part of it. */
+  const targets = (id: string) => (selected.has(id) && selected.size > 1 ? list.map((n) => n.id).filter((x) => selected.has(x)) : [id]);
 
-  // One menu and one icon popover serve every row: they open from code with
-  // the row as the anchor (a trigger per row would all share one open state).
-  const rowMenu = createMenuController<string>();
+  /** Where a right-click menu was opened: a row, a section's header, or the empty list. */
+  type MenuAt = { kind: 'row'; id: string; key: string } | { kind: 'section'; id: string } | { kind: 'empty' };
+
+  // One menu serves every row, header and the empty list: it opens from code
+  // with the pointer (or the row) as its anchor. The popovers likewise.
+  const rowMenu = createMenuController<MenuAt>();
+  const apple = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
   const iconPop = createPopoverController<{ ids: string[]; value?: string }>();
   const groupPop = createPopoverController();
+  const movePop = createPopoverController<{ ids: string[]; key: string }>();
   const tip = createTooltipController<string>();
   let groupName = $state('');
-  /** The row the menu or the icon popover is open for. */
-  let menuFor = $state.raw<{ id: string; key: string } | null>(null);
+  /** The right-click menu's place while it is open (rows show it). */
+  let menuFor = $state.raw<MenuAt | null>(null);
   let menuOpen = $state(false);
   let iconFor = $state<string | null>(null);
   let iconOpen = $state(false);
+  /** What to do once the menu has closed (open a popover, start a rename), instead of putting focus back on the row. */
+  let afterMenu: (() => void) | null = null;
 
-  function openRowMenu(id: string, key: string, at?: HTMLElement | { x: number; y: number }) {
-    menuFor = { id, key };
-    rowMenu.open({ payload: id, anchor: at });
+  function closePopups() {
+    iconPop.close();
+    groupPop.close();
+    movePop.close();
+  }
+
+  /*
+   * Where the menu opens. From the pointer it opens like a native context
+   * menu: to the right of the point, top at the pointer, moved up as far as
+   * it must to fit the window (side "right", whose cross axis is clamped to
+   * the viewport). From a row (the keyboard or its "…") it opens below the
+   * row or above it, never over it; when neither has room, beside the row.
+   * The anchor is a box read on every check, so that switch needs no reopen.
+   */
+  type Box = { x: number; y: number; width: number; height: number };
+  let menuSide = $state<'right' | 'bottom'>('right');
+  let menuOffset = $state(0);
+  let menuBox: Box = { x: 0, y: 0, width: 0, height: 0 };
+  const menuAnchor = { getBoundingClientRect: () => menuBox };
+  /** On a narrow screen a submenu has no room beside the menu: the spaces show inline. */
+  let menuNarrow = $state(false);
+  const boxOf = (r: DOMRect): Box => ({ x: r.left, y: r.top, width: r.width, height: r.height });
+
+  function openMenu(at: MenuAt, from: HTMLElement | { x: number; y: number } | undefined, keyboard = false) {
+    // a right-click while a popover is open: that closes, this opens
+    closePopups();
+    if (renaming) finishRename(true);
+    menuFor = at;
+    afterMenu = null;
+    menuNarrow = window.innerWidth < 600;
+    let row: Box | null = null;
+    if (from instanceof HTMLElement) {
+      row = boxOf(from.getBoundingClientRect());
+      menuSide = 'bottom';
+      menuOffset = 2;
+      // under the title, not the row's left edge (the "…" button: under itself)
+      menuBox = from.matches('.more') ? row : { ...row, x: row.x + 24, width: Math.max(0, row.width - 24) };
+    } else {
+      menuSide = 'right';
+      menuOffset = 1;
+      menuBox = { x: from?.x ?? 0, y: from?.y ?? 0, width: 0, height: 0 };
+    }
+    // the pointer opens it with nothing highlighted; the keyboard on the first item
+    tick().then(() => {
+      rowMenu.open({ payload: at, anchor: menuAnchor, focus: keyboard ? 'first' : 'popup' });
+      if (row) fitBeside(row);
+    });
+  }
+
+  /** A row's menu with room neither below nor above the row: beside it (right of the list), clear of
+   *  the row; on a screen too narrow for that, from the row's top, as tall as the window allows. */
+  function fitBeside(row: Box) {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const c = document.querySelector<HTMLElement>('.notes .ctx-root[data-open]');
+        if (!c || c.scrollHeight <= c.clientHeight + 1) return;
+        const label = menuFor?.kind === 'row' ? labelEl(menuFor.key) : menuFor?.kind === 'section' ? secEl(menuFor.id) : null;
+        const r = label ? boxOf(label.getBoundingClientRect()) : row;
+        menuBox = window.innerWidth - (r.x + r.width) >= c.offsetWidth + 12 ? r : { x: menuBox.x, y: row.y, width: 0, height: 0 };
+        menuSide = 'right';
+        menuOffset = menuBox.width ? 4 : 0;
+      }),
+    );
+  }
+
+  /** Finder: a right-click on a row outside the selection selects just that row; on a selected one, the menu acts on them all. */
+  function openRowMenu(id: string, key: string, at?: HTMLElement | { x: number; y: number }, keyboard = false) {
+    if (selected.size && !selected.has(id)) selected = new Set([id]);
+    // like a plain click, the menu's row is where a Shift-click starts from next
+    if (selected.size <= 1) anchor = { key, base: new Set() };
+    openMenu({ kind: 'row', id, key }, at, keyboard);
   }
 
   function onMenuOpen(open: boolean) {
     menuOpen = open;
     if (open || !menuFor) return;
-    // Esc or an outside press: back to the row, unless an action moved focus on
-    const key = menuFor.key;
+    const at = menuFor;
     setTimeout(() => {
+      const next = afterMenu;
+      afterMenu = null;
+      if (next) return next();
+      // Esc or an outside press: back to the row (or header), unless an action moved focus on
       const a = document.activeElement;
-      if (!a || a === document.body || a.closest('[data-slot="menu-content"]')) rowEl(key)?.focus({ preventScroll: true });
+      if (a && a !== document.body && !a.closest('[data-slot="menu-content"]')) return;
+      if (at.kind === 'row') rowEl(at.key)?.focus({ preventScroll: true });
+      else if (at.kind === 'section') secEl(at.id)?.focus({ preventScroll: true });
+      else restoreFocus();
     }, 0);
   }
+
+  const secEl = (id: string) => sideEl?.querySelector<HTMLElement>(`[data-sec="${CSS.escape(id)}"] [data-slot="collapsible-trigger"]`) ?? null;
+  const labelEl = (key: string) => rowEl(key)?.querySelector<HTMLElement>(':scope > [data-slot="tree-label"]') ?? undefined;
 
   /** Which side of its anchor the icon popover opens on: decided once, at open
    *  time, by the room left in the notes pane (not the window, which would let
    *  it run over the status bar), so it never jumps while it is open. */
   let iconSide = $state<'top' | 'bottom'>('bottom');
+  /** From the bulk bar, popovers open above it, clear of its "N selected" line. */
+  let iconOffset = $state(4);
   const ICON_POP_H = 320;
 
   function openIcon(key: string | null, payload: { ids: string[]; value?: string }, at: HTMLElement | undefined) {
@@ -597,7 +756,18 @@
     const r = at?.getBoundingClientRect();
     const pane = (popupRoot as HTMLElement | undefined)?.getBoundingClientRect();
     if (r && pane) iconSide = pane.bottom - r.bottom >= ICON_POP_H || pane.bottom - r.bottom >= r.top - pane.top ? 'bottom' : 'top';
+    iconOffset = key === null && iconSide === 'top' ? 34 : 4;
     iconPop.open({ payload, anchor: at });
+  }
+
+  let groupSide = $state<'top' | 'bottom'>('top');
+  let groupOffset = $state(34);
+
+  function openGroup(at: HTMLElement | undefined, fromBar: boolean) {
+    groupName = '';
+    groupSide = fromBar ? 'top' : 'bottom';
+    groupOffset = fromBar ? 34 : 4;
+    groupPop.open({ anchor: at });
   }
 
   function onRowMenu(e: MouseEvent, id: string, key: string) {
@@ -607,37 +777,310 @@
     openRowMenu(id, key, { x: e.clientX, y: e.clientY });
   }
 
-  async function runRowAction(action: string, at: { id: string; key: string } | null) {
+  /** A right-click on the list below the rows (or between sections). */
+  function onListMenu(e: MouseEvent) {
+    if (e.defaultPrevented || touch) return;
+    const t = e.target as Element;
+    if (t.closest('[role="treeitem"], .sec-head, input, a, .empty button')) return;
+    e.preventDefault();
+    openMenu({ kind: 'empty' }, { x: e.clientX, y: e.clientY });
+  }
+
+  function onSecMenu(e: MouseEvent, sec: Section) {
+    e.preventDefault();
+    if (touch) return;
+    openMenu({ kind: 'section', id: sec.id }, { x: e.clientX, y: e.clientY });
+  }
+
+  function onSecKey(e: KeyboardEvent, sec: Section) {
+    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+    e.preventDefault();
+    openMenu({ kind: 'section', id: sec.id }, e.currentTarget as HTMLElement, true);
+  }
+
+  /** Every listed note with sub-pages, to open them all. */
+  const parents = $derived([...kidsOf.keys()].filter((k) => k && (kidsOf.get(k)?.length ?? 0) > 0));
+  /** A note and every note under it that has sub-pages. */
+  const branch = (id: string) => [id, ...descendantIds(id, list)].filter((x) => (kidsOf.get(x)?.length ?? 0) > 0);
+
+  function runMenuAction(action: string) {
+    const at = menuFor;
     if (!at) return;
-    const { id, key } = at;
-    const n = byId.get(id);
-    const ids = targets(id);
-    if (action === 'open') onOpen(id);
-    else if (action === 'sub') onNew(id);
-    else if (action === 'icon') {
-      await tick();
-      // the row the menu was opened on: a note can show in two sections
-      const anchorEl = rowEl(key)?.querySelector<HTMLElement>(':scope > [data-slot="tree-label"] .ico') ?? undefined;
-      openIcon(key, { ids, value: ids.length === 1 ? n?.icon : undefined }, anchorEl);
-    } else if (action === 'pin') setPinned(ids, !n?.pinned);
-    else if (action === 'archive') {
-      setArchivedMany(ids, !showArchived);
-      clearSelection();
-    } else if (action === 'delete') askDelete(ids);
-    else if (action.startsWith('move:')) {
-      moveNotes(ids, action.slice(5));
-      clearSelection();
+    if (at.kind === 'row') return runRowAction(action, at.id, at.key);
+    if (action === 'new') onNew();
+    else if (action === 'import') onImport();
+    else if (action === 'expand-all') onExpand(parents, true);
+    else if (action === 'collapse-all') onExpand(expandedList.filter((id) => parents.includes(id)), false);
+    else if (action === 'archived') onArchivedView(!showArchived);
+    else if (action === 'select-all') selected = new Set(visible.map((r) => r.note.id));
+    else if (action === 'sec-toggle' && at.kind === 'section') setSection(at.id, closed.includes(at.id));
+    else if (action === 'sec-expand-subs' && at.kind === 'section') {
+      const sec = sections.find((x) => x.id === at.id);
+      onExpand(parents.filter((id) => sec?.ids.has(id)), true);
+    } else if (action === 'sec-collapse-subs' && at.kind === 'section') {
+      const sec = sections.find((x) => x.id === at.id);
+      onExpand(expandedList.filter((id) => sec?.ids.has(id) && parents.includes(id)), false);
     }
   }
+
+  function runRowAction(action: string, id: string, key: string) {
+    const n = byId.get(id);
+    const ids = targets(id);
+    const many = ids.length > 1;
+    if (action === 'open') onOpen(id);
+    else if (action === 'open-new') onOpenNewPane(id);
+    else if (action === 'sub') onNew(id);
+    else if (action === 'rename') afterMenu = () => startRename(id, key);
+    else if (action === 'duplicate') duplicate(id);
+    else if (action === 'icon') afterMenu = () => openIcon(key, { ids, value: many ? undefined : n?.icon }, labelEl(key)?.querySelector<HTMLElement>('.ico') ?? undefined);
+    else if (action === 'copy-link') copyLinks(ids);
+    else if (action === 'export') onExport(id);
+    else if (action === 'pin') setPinned(ids, !ids.every((x) => byId.get(x)?.pinned));
+    else if (action === 'move-page') afterMenu = () => openMovePage(ids, key);
+    else if (action === 'move-out') moveOut(id, key);
+    else if (action === 'expand-subs') onExpand(branch(id), true);
+    else if (action === 'collapse-subs') onExpand(branch(id), false);
+    else if (action === 'group') afterMenu = () => openGroup(labelEl(key), false);
+    else if (action === 'clear') {
+      clearSelection();
+    } else if (action === 'archive') {
+      setArchivedMany(ids, !showArchived);
+      if (many) clearSelection();
+      restoreFocus(key);
+    } else if (action === 'delete') afterMenu = () => askDelete(ids, key);
+    else if (action.startsWith('move:')) {
+      moveNotes(ids, action.slice(5));
+      if (many) clearSelection();
+      restoreFocus(key);
+    }
+  }
+
+  /** A copy of the note right after it (its text as the editor has it). */
+  function duplicate(id: string) {
+    onFlush();
+    const copy = duplicateNote(id);
+    if (!copy) return;
+    const sib = siblingsOf(parentKey.get(id) ?? '').filter((x) => x !== copy.id);
+    sib.splice(sib.indexOf(id) + 1, 0, copy.id);
+    reorderNotes(sib);
+    announce = `Duplicated ${fullTitleOf(byId.get(id))}`;
+    const sec = visible.find((r) => r.note.id === id)?.key.split(':')[0] ?? 'pages';
+    restoreFocus(`${sec}:${copy.id}`);
+  }
+
+  /** One level up: right after the page it was under. */
+  function moveOut(id: string, key: string) {
+    const parent = parentKey.get(id) ?? '';
+    if (!parent) return;
+    place([id], parent, 'after');
+    restoreFocus(key.startsWith('pages:') ? key : `pages:${id}`);
+  }
+
+  /** The app's link to a note, as @ mentions write it: @[Title](note:id). */
+  const linkOf = (n: Note) => `@[${fullTitleOf(n).replace(/[[\]\n]/g, ' ').trim()}](note:${n.id})`;
+
+  async function copyLinks(ids: string[]) {
+    onFlush();
+    const now = get(notes);
+    const text = ids
+      .map((id) => now.find((n) => n.id === id))
+      .filter((n): n is Note => !!n)
+      .map(linkOf)
+      .join('\n');
+    if (!text) return;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      // no clipboard permission (an embedded page, an old browser): the old way
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+      document.body.append(ta);
+      ta.select();
+      try {
+        ok = document.execCommand('copy');
+      } catch {
+        ok = false;
+      }
+      ta.remove();
+    }
+    if (ok) notify(ids.length > 1 ? `Copied ${ids.length} links` : 'Link copied', { body: ids.length > 1 ? 'Paste them into a note or a task.' : text, tone: 'success', durationMs: 2500 });
+    else notify('Could not copy the link', { body: text, tone: 'error' });
+  }
+
+  /* ------------------------------------------------------------ move to page */
+
+  let moveQ = $state('');
+  let moveAt = $state(0);
+  /** The notes the "move to page" popover is open for, and the row it opened from. */
+  let moveFor = $state.raw<{ ids: string[]; key: string } | null>(null);
+
+  interface MoveOption {
+    id: string; // '' = top level
+    title: string;
+    depth: number;
+    icon?: string;
+    task?: boolean;
+    /** Where the notes already are: shown, not offered. */
+    here: boolean;
+  }
+
+  /** The pages notes can go under: every listed page but them and their sub-pages, in tree order, after "Top level". */
+  function moveOptions(ids: string[], q: string): MoveOption[] {
+    const blocked = new Set(ids.flatMap((id) => [id, ...descendantIds(id, list)]));
+    const parentsNow = new Set(ids.map((id) => parentKey.get(id) ?? ''));
+    const here = (p: string) => parentsNow.size === 1 && parentsNow.has(p);
+    const s = q.trim().toLowerCase();
+    const depth = (id: string) => {
+      let d = 0;
+      for (let p = parentKey.get(id); p; p = parentKey.get(p)) if (++d > 50) break;
+      return d;
+    };
+    const pages = treeOrder
+      .filter((id) => !blocked.has(id))
+      .map((id) => byId.get(id))
+      .filter((n): n is Note => !!n && (!s || fullTitleOf(n).toLowerCase().includes(s)))
+      .slice(0, 300)
+      .map((n) => ({ id: n.id, title: fullTitleOf(n), depth: s ? 0 : depth(n.id), icon: n.icon, task: taskNoteIds.has(n.id), here: here(n.id) }));
+    const top = { id: '', title: 'Top level', depth: 0, here: here('') };
+    return !s || 'top level'.includes(s) ? [top, ...pages] : pages;
+  }
+
+  const moveOpts = $derived(moveFor ? moveOptions(moveFor.ids, moveQ) : []);
+
+  /** The page picker's width: up to 260px, kept inside the list. */
+  let moveW = $state(260);
+
+  function openMovePage(ids: string[], key: string) {
+    moveQ = '';
+    moveFor = { ids, key };
+    const l = labelEl(key)?.getBoundingClientRect();
+    const side = sideEl?.getBoundingClientRect();
+    moveW = l && side ? Math.max(200, Math.min(260, Math.round(side.right - l.left - 6))) : 260;
+    moveAt = firstFree(0, 1);
+    movePop.open({ payload: { ids, key }, anchor: labelEl(key) });
+  }
+
+  /** The next option that can be picked from `i` on, going `dir`. */
+  function firstFree(i: number, dir: 1 | -1): number {
+    const opts = moveOpts;
+    for (let k = 0; k < opts.length; k++) {
+      const j = (((i + k * dir) % opts.length) + opts.length) % opts.length;
+      if (!opts[j].here) return j;
+    }
+    return -1;
+  }
+
+  function onMoveKey(e: KeyboardEvent) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const dir = e.key === 'ArrowDown' ? 1 : -1;
+      moveAt = firstFree(moveAt + dir, dir);
+      tick().then(() => popupRoot?.querySelector('.pop-move [data-active]')?.scrollIntoView({ block: 'nearest' }));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const o = moveOpts[moveAt];
+      if (o && !o.here) pickMove(o.id);
+    }
+  }
+
+  function pickMove(parentId: string) {
+    const p = moveFor;
+    if (!p) return;
+    // in the order of the Pages tree, each with its sub-pages
+    const ids = topmost(p.ids, all).sort((a, b) => treeOrder.indexOf(a) - treeOrder.indexOf(b));
+    movePop.close();
+    if (parentId) place(ids, parentId, 'inside');
+    else {
+      const inPlace = (n: Note) => (parentKey.get(n.id) ?? '') === '';
+      const sib = siblingsOf('');
+      placeNotes(ids, undefined, sib, sib.length, inPlace);
+      announce = `Moved ${ids.length > 1 ? `${ids.length} notes` : titleOf(byId.get(ids[0]))} to the top level`;
+    }
+    if (ids.length > 1) clearSelection();
+    restoreFocus(`pages:${ids[0]}`);
+  }
+
+  $effect(() => {
+    // a new search starts at its first match
+    moveQ;
+    untrack(() => (moveAt = firstFree(0, 1)));
+  });
+
+  /* ------------------------------------------------------------ rename */
+
+  let renaming = $state.raw<{ id: string; key: string } | null>(null);
+  let renameText = $state('');
+
+  function startRename(id: string, key: string) {
+    if (!rowEl(key)) return;
+    renameText = fullTitleOf(get(notes).find((n) => n.id === id));
+    renaming = { id, key };
+  }
+
+  function finishRename(save: boolean) {
+    const r = renaming;
+    if (!r) return;
+    renaming = null;
+    const title = renameText.replace(/\s+/g, ' ').trim();
+    if (save && title && title !== fullTitleOf(byId.get(r.id))) {
+      onRename(r.id, title);
+      announce = `Renamed to ${title}`;
+    }
+    focusRow(r.key);
+  }
+
+  /** The rename field takes its keys and presses for itself: the row and the Tree under it must not see them. */
+  function renameField(el: HTMLInputElement) {
+    const stop = (e: Event) => e.stopPropagation();
+    const key = (e: KeyboardEvent) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finishRename(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finishRename(false);
+      }
+    };
+    const blur = () => finishRename(true);
+    const types = ['pointerdown', 'mousedown', 'click', 'dblclick', 'keyup', 'keypress'] as const;
+    el.addEventListener('keydown', key);
+    el.addEventListener('blur', blur);
+    for (const t of types) el.addEventListener(t, stop);
+    requestAnimationFrame(() => {
+      el.focus();
+      // all of it selected, with the start of a long title in view (not its end)
+      el.setSelectionRange(0, el.value.length, 'backward');
+      el.scrollLeft = 0;
+    });
+    return () => {
+      el.removeEventListener('keydown', key);
+      el.removeEventListener('blur', blur);
+      for (const t of types) el.removeEventListener(t, stop);
+    };
+  }
+
+  /* ------------------------------------------------------------ bulk bar */
+
+  /** The space every selected note is in, if they share one (the bulk "Move…" list marks it). */
+  const selSpace = $derived.by(() => {
+    const spaces = new Set([...selected].map((id) => byId.get(id)).filter((n): n is Note => !!n).map((n) => noteSpace(n)));
+    return spaces.size === 1 ? [...spaces][0] : undefined;
+  });
 
   function bulkMove(spaceId: string) {
     moveNotes([...selected], spaceId);
     clearSelection();
+    restoreFocus();
   }
 
   function bulkArchive() {
     setArchivedMany([...selected], !showArchived);
     clearSelection();
+    restoreFocus();
   }
 
   function finishGroup(e: SubmitEvent) {
@@ -660,16 +1103,40 @@
       focusRow(visible[0].key);
     } else if (e.key === 'Enter' && searching && visible[0]) {
       onOpen(visible[0].note.id);
+    } else if (e.key === 'Escape' && !search && selected.size) {
+      // an empty search field: Esc clears the selection, as it does in the list
+      e.preventDefault();
+      e.stopPropagation();
+      clearSelection();
     }
   }
 
+  /** 24px line icons for the bar and the menus (some from the note icon set). */
   const ICON = {
     move: 'M5 12h14M13 6l6 6-6 6',
-    group: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+    group: LINE_ICONS.folder,
     icon: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01',
-    pin: 'M12 17v4M8 3h8l-1 6 3 4H6l3-4z',
-    archive: 'M3 4h18v4H3zM5 8v11h14V8M10 12h4',
+    pin: LINE_ICONS.pin,
+    archive: LINE_ICONS.archive,
     trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+    open: LINE_ICONS.file,
+    pane: 'M4 4h16v16H4zM13 4v16',
+    plus: 'M12 5v14M5 12h14',
+    rename: LINE_ICONS.pen,
+    duplicate: 'M9 9h11v11H9zM5 15H4V4h11v1',
+    link: LINE_ICONS.link,
+    download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+    upload: 'M12 16V5M7 10l5-5 5 5M5 20h14',
+    toPage: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM10 13h6M13 10l3 3-3 3',
+    out: 'M10 15l-5-5 5-5M5 10h9a5 5 0 0 1 5 5v4',
+    space: LINE_ICONS.layers,
+    expand: 'M7 7l5 5 5-5M7 13l5 5 5-5',
+    collapse: 'M7 11l5-5 5 5M7 17l5-5 5 5',
+    restore: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
+    back: 'M19 12H5M11 6l-6 6 6 6',
+    all: LINE_ICONS.check,
+    clear: 'M6 6l12 12M18 6L6 18',
+    check: 'M5 12l5 5 9-10',
   };
 </script>
 
@@ -677,7 +1144,7 @@
   {@const kids = sec.tree ? (kidsOf.get(n.id) ?? []) : []}
   {@const key = `${sec.id}:${n.id}`}
   {@const row = { key, note: n, meta }}
-  {@const title = titleOf(n)}
+  {@const title = fullTitleOf(n)}
   <TreeItem
     value={n.id}
     label={title}
@@ -699,7 +1166,8 @@
       data-drop-target={sec.tree && !searching ? '' : undefined}
       data-drop={drop?.id === n.id && sec.tree && drop.zone !== 'after' ? drop.zone : undefined}
       data-dragging={drag?.ids.includes(n.id) ? '' : undefined}
-      data-menu-open={(menuOpen && menuFor?.key === key) || (iconOpen && iconFor === key) ? '' : undefined}
+      data-menu-open={(menuOpen && menuFor?.kind === 'row' && menuFor.key === key) || (iconOpen && iconFor === key) ? '' : undefined}
+      data-renaming={renaming?.key === key ? '' : undefined}
       style="--depth:{depth}"
       onpointerdown={(e: PointerEvent) => sec.tree && startDrag(e, n, key)}
       {@attach holdToSelect(n.id, key)}
@@ -727,21 +1195,30 @@
       >
         <NoteIcon icon={n.icon} fallback={taskNoteIds.has(n.id) ? 'check' : 'file'} />
       </Button>
-      <span class="t">{title}</span>
-      {#if meta}<span class="m">{meta}</span>{:else if kids.length && !expanded.has(n.id)}<span class="m">{kids.length}</span>{/if}
-      {#if sec.tree && !showArchived && !searching}
+      {#if renaming?.key === key}
+        <input class="rename" aria-label="New title for {title}" spellcheck="false" bind:value={renameText} {@attach renameField} />
+      {:else if sec.id === 'search'}
+        <!-- a search result: the whole title on one line, where it is (and when) under it -->
+        <span class="tm"><span class="t">{title}</span>{#if meta}<span class="m">{meta}</span>{/if}</span>
+      {:else}
+        <span class="t">{title}</span>
+        {#if meta}<span class="m">{meta}</span>{:else if kids.length && !expanded.has(n.id)}<span class="m">{kids.length}</span>{/if}
+      {/if}
+      {#if sec.tree && !showArchived && !searching && renaming?.key !== key}
         <Button class="add" tabindex={-1} aria-hidden="true" title="Add a sub-page" onclick={() => onNew(n.id)}>+</Button>
       {/if}
-      <Button
-        class="more"
-        tabindex={-1}
-        aria-hidden="true"
-        title="More"
-        data-open={menuOpen && menuFor?.key === key ? '' : undefined}
-        onclick={(e: MouseEvent) => openRowMenu(n.id, key, e.currentTarget as HTMLElement)}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01" /></svg>
-      </Button>
+      {#if renaming?.key !== key}
+        <Button
+          class="more"
+          tabindex={-1}
+          aria-hidden="true"
+          title="More"
+          data-open={menuOpen && menuFor?.kind === 'row' && menuFor.key === key ? '' : undefined}
+          onclick={(e: MouseEvent) => openRowMenu(n.id, key, e.currentTarget as HTMLElement, e.detail === 0)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01" /></svg>
+        </Button>
+      {/if}
     </TreeItemLabel>
     {#if kids.length}
       <TreeGroup class="kids">
@@ -751,7 +1228,97 @@
   </TreeItem>
 {/snippet}
 
-<aside class="side" class:overlay class:selecting={selected.size > 0} class:touch class:dragging={!!drag} aria-label="Notes" bind:this={sideEl}>
+<!-- an item's icon in a menu: a 24px line icon (or an empty slot, so labels line up) -->
+{#snippet mi(d: string)}
+  <MenuItemIcon class="mi"><svg viewBox="0 0 24 24" aria-hidden="true">{#if d}<path {d} />{/if}</svg></MenuItemIcon>
+{/snippet}
+
+{#snippet spaceSub(label: string, here: string | undefined)}
+  {#if menuNarrow}
+    <!-- no room for a submenu beside the menu on a phone: the spaces show in place -->
+    <MenuSeparator />
+    <MenuGroup>
+      <MenuGroupLabel class="ml">{label}</MenuGroupLabel>
+      {#each $projects as p (p.id)}
+        <MenuItem value={'move:' + p.id} disabled={p.id === here}>{@render mi(p.id === here ? ICON.check : ICON.space)}{p.name}</MenuItem>
+      {/each}
+    </MenuGroup>
+  {:else}
+  <MenuSub>
+    <MenuSubTrigger>{@render mi(ICON.space)}{label}</MenuSubTrigger>
+    <MenuSubContent class="pop-menu ctx">
+      {#each $projects as p (p.id)}
+        <MenuItem value={'move:' + p.id} disabled={p.id === here}>{@render mi(p.id === here ? ICON.check : '')}{p.name}</MenuItem>
+      {/each}
+    </MenuSubContent>
+  </MenuSub>
+  {/if}
+{/snippet}
+
+<!-- the Delete hint: the key that deletes here (⌘⌫ / ⌫ on a Mac, where few keyboards have ⌦) -->
+{#snippet delHint(many: boolean)}
+  <MenuShortcut>{apple ? (many ? '⌫' : '⌘⌫') : 'Del'}</MenuShortcut>
+{/snippet}
+
+<!-- A row's menu: one note, or (on a row of a selection of several) the whole selection. -->
+{#snippet rowMenuItems(id: string)}
+  {@const n = byId.get(id)}
+  {@const ids = targets(id)}
+  {@const N = ids.length}
+  {@const pinnedAll = ids.every((x) => byId.get(x)?.pinned)}
+  {@const live = !showArchived}
+  {#if N > 1}
+    <MenuGroup>
+      <MenuGroupLabel class="ml">{N} notes</MenuGroupLabel>
+      {#if live}<MenuItem value="group">{@render mi(ICON.group)}Group into new page…</MenuItem>{/if}
+      <MenuItem value="icon">{@render mi(ICON.icon)}Change icon of {N}…</MenuItem>
+      <MenuItem value="copy-link">{@render mi(ICON.link)}Copy {N} links</MenuItem>
+    </MenuGroup>
+    <MenuSeparator />
+    {#if live}
+      <MenuItem value="pin">{@render mi(ICON.pin)}{pinnedAll ? 'Unpin' : 'Pin'} {N}</MenuItem>
+      <MenuItem value="move-page">{@render mi(ICON.toPage)}Move {N} to page…</MenuItem>
+    {/if}
+    {@render spaceSub(`Move ${N} to space`, undefined)}
+    <MenuSeparator />
+    <MenuItem value="clear">{@render mi(ICON.clear)}Clear selection<MenuShortcut>Esc</MenuShortcut></MenuItem>
+    <MenuSeparator />
+    <MenuItem value="archive">{@render mi(live ? ICON.archive : ICON.restore)}{live ? 'Archive' : 'Restore'} {N}</MenuItem>
+    <MenuItem value="delete" destructive>{@render mi(ICON.trash)}Delete {N}…{@render delHint(true)}</MenuItem>
+  {:else}
+    {@const sub = !!parentKey.get(id)}
+    {@const hasKids = (kidsOf.get(id)?.length ?? 0) > 0}
+    <MenuItem value="open" shortcut="enter">{@render mi(ICON.open)}Open</MenuItem>
+    <MenuItem value="open-new" shortcut="mod+enter">{@render mi(ICON.pane)}Open in new pane</MenuItem>
+    <MenuSeparator />
+    {#if live}<MenuItem value="sub">{@render mi(ICON.plus)}New sub-page</MenuItem>{/if}
+    <MenuItem value="rename" shortcut="f2">{@render mi(ICON.rename)}Rename</MenuItem>
+    <MenuItem value="duplicate" shortcut="mod+d">{@render mi(ICON.duplicate)}Duplicate</MenuItem>
+    <MenuItem value="icon">{@render mi(ICON.icon)}Change icon…</MenuItem>
+    <MenuSeparator />
+    <MenuItem value="copy-link">{@render mi(ICON.link)}Copy link</MenuItem>
+    <MenuItem value="export">{@render mi(ICON.download)}Export .md</MenuItem>
+    <MenuSeparator />
+    {#if live}
+      <MenuItem value="pin">{@render mi(ICON.pin)}{n?.pinned ? 'Unpin' : 'Pin'}</MenuItem>
+      <MenuItem value="move-page">{@render mi(ICON.toPage)}Move to page…</MenuItem>
+    {/if}
+    {#if sub}<MenuItem value="move-out" shortcut="mod+shift+arrowleft">{@render mi(ICON.out)}Move out</MenuItem>{/if}
+    {@render spaceSub('Move to space', n ? noteSpace(n) : undefined)}
+    {#if hasKids}
+      <MenuSeparator />
+      <MenuItem value="expand-subs">{@render mi(ICON.expand)}Expand all sub-pages</MenuItem>
+      <MenuItem value="collapse-subs">{@render mi(ICON.collapse)}Collapse all sub-pages</MenuItem>
+    {/if}
+    <MenuSeparator />
+    <MenuItem value="archive">{@render mi(live ? ICON.archive : ICON.restore)}{live ? 'Archive' : 'Restore'}</MenuItem>
+    <MenuItem value="delete" destructive>{@render mi(ICON.trash)}Delete…{@render delHint(false)}</MenuItem>
+  {/if}
+{/snippet}
+
+<!-- Esc on the bar (or wherever focus lands after a popup) clears the selection -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<aside class="side" class:overlay class:selecting={selected.size > 0} class:touch class:dragging={!!drag} aria-label="Notes" bind:this={sideEl} onkeydown={onSideKey}>
   <div class="side-head">
     <InputGroup class="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>
@@ -764,11 +1331,14 @@
     {#if overlay}<Button class="close" title="Close the list (Esc)" aria-label="Close the note list" onclick={onClose}>×</Button>{/if}
   </div>
 
-  <div class="list">
+  <!-- right-click below the rows: the list's own menu (new page, import, expand, select all) -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="list" oncontextmenu={onListMenu}>
     {#each sections as sec (sec.id)}
       <Collapsible class="sec-wrap" open={!closed.includes(sec.id)} onOpenChange={(open) => setSection(sec.id, open)}>
         {#if sections.length > 1 || sec.id === 'search' || sec.id === 'archived'}
-          <div class="sec-head">
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="sec-head" data-sec={sec.id} oncontextmenu={(e) => onSecMenu(e, sec)} onkeydown={(e) => onSecKey(e, sec)}>
             <CollapsibleTrigger class="sec">
               <svg class="caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
               <span class="sec-label">{sec.label}</span>
@@ -807,24 +1377,37 @@
   {#if selected.size}
     <div class="bulk">
       <div class="bulk-top">
-        <span class="c">{selected.size} selected</span>
-        <Button class="x" title="Clear the selection (Esc)" onclick={clearSelection}>Clear</Button>
+        <span class="cw">
+          <span class="c">{selected.size} selected</span>
+          {#if hiddenSelected}
+            <span class="ch" title="Selected, but hidden by the {searching ? 'search' : 'list'}: the actions below still apply to them">{hiddenSelected} hidden{searching ? ' by search' : ''}</span>
+          {/if}
+        </span>
+        <Button class="x" title="Clear the selection (Esc)" onclick={() => (clearSelection(), restoreFocus())}>Clear</Button>
       </div>
       <Toolbar class="acts" aria-label="Selected notes">
-        <Select container={popupRoot} items={$projects.map((p) => ({ value: p.id, label: p.name }))} value={null} placeholder="Move to…" onValueChange={(v) => v && bulkMove(String(v))}>
+        <Select container={popupRoot} items={$projects.map((p) => ({ value: p.id, label: p.name }))} value={null} placeholder="Move…" onValueChange={(v) => v && bulkMove(String(v))}>
           <ToolbarButton aria-label="Move to space">
             {#snippet render({ props })}
-              <SelectTrigger {...props} class="a move">
+              <SelectTrigger {...props} class="a move" title="Move to space">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.move} /></svg><SelectValue />
               </SelectTrigger>
             {/snippet}
           </ToolbarButton>
           <SelectContent class="pop-list" side="top" sideOffset={34}>
-            {#each $projects as p (p.id)}<SelectItem value={p.id}>{p.name}</SelectItem>{/each}
+            {@const here = selSpace}
+            <SelectGroup>
+              <SelectGroupLabel class="ml">Move {selected.size} to space</SelectGroupLabel>
+              {#each $projects as p (p.id)}
+                <SelectItem value={p.id} disabled={p.id === here}>
+                  <svg class="si" viewBox="0 0 24 24" aria-hidden="true">{#if p.id === here}<path d={ICON.check} />{/if}</svg>{p.name}
+                </SelectItem>
+              {/each}
+            </SelectGroup>
           </SelectContent>
         </Select>
         {#if !showArchived}
-          <TipButton {tip} hint="Put them under a new page" class="a" aria-label="Group" onclick={(e: MouseEvent) => ((groupName = ''), groupPop.open({ anchor: e.currentTarget as HTMLElement }))}>
+          <TipButton {tip} hint="Put them under a new page" class="a" aria-label="Group" onclick={(e: MouseEvent) => openGroup(e.currentTarget as HTMLElement, true)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.group} /></svg>
           </TipButton>
         {/if}
@@ -852,7 +1435,7 @@
         <Button class="foot-btn" onclick={onImport}>import .md</Button>
         <Button class="foot-btn" onclick={() => onArchivedView(true)} title="Notes you archived, and notes of cleared tasks">archived{archivedCount ? ` (${archivedCount})` : ''}</Button>
       {/if}
-      <span class="hint" title="Mod+click or Space selects; Shift+click selects a range; drag to move">{touch ? 'hold to select' : '⌘-click to select'}</span>
+      <span class="hint" title="Mod+click or Space selects; Shift+click selects a range; drag to move; right-click for more">{touch ? 'hold to select' : '⌘-click to select'}</span>
     </div>
   {/if}
 
@@ -863,32 +1446,48 @@
     </TooltipContent>
   </Tooltip>
 
-  <Menu container={popupRoot} controller={rowMenu} onAction={(v) => runRowAction(v, menuFor)} onOpenChange={onMenuOpen}>
+  <Menu container={popupRoot} controller={rowMenu} onAction={(v) => runMenuAction(String(v))} onOpenChange={onMenuOpen}>
     <!-- focus goes back to the row in onMenuOpen, unless an action moved it on -->
-    <MenuContent class="pop-menu" align="start" finalFocus="none">
-      {#snippet children(s: MenuContentState<string>)}
-        {@const n = s.payload ? byId.get(s.payload) : undefined}
-        {@const many = s.payload ? targets(s.payload).length : 1}
-        {@const them = many > 1 ? ` ${many} notes` : ''}
-        <MenuItem value="open">Open</MenuItem>
-        {#if !showArchived}<MenuItem value="sub">New sub-page</MenuItem>{/if}
-        <MenuItem value="icon">{many > 1 ? `Change icon of ${many} notes…` : 'Change icon…'}</MenuItem>
-        {#if !showArchived}<MenuItem value="pin">{n?.pinned ? 'Unpin' : 'Pin'}{them}</MenuItem>{/if}
-        <MenuSub>
-          <MenuSubTrigger>{many > 1 ? `Move ${many} notes to…` : 'Move to space…'}</MenuSubTrigger>
-          <MenuSubContent class="pop-menu">
-            {#each $projects as p (p.id)}<MenuItem value={'move:' + p.id}>{p.name}</MenuItem>{/each}
-          </MenuSubContent>
-        </MenuSub>
-        <MenuItem value="archive">{showArchived ? 'Restore' : 'Archive'}{them}</MenuItem>
-        <MenuSeparator />
-        <MenuItem value="delete" destructive>Delete{them}…</MenuItem>
+    <MenuContent class="pop-menu ctx ctx-root" side={menuSide} sideOffset={menuOffset} align="start" anchor={menuAnchor} finalFocus="none">
+      {#snippet children(s: MenuContentState<MenuAt>)}
+        {@const at = s.payload}
+        {#if at?.kind === 'row'}
+          {@render rowMenuItems(at.id)}
+        {:else if at?.kind === 'section'}
+          {@const sec = sections.find((x) => x.id === at.id)}
+          {@const isClosed = closed.includes(at.id)}
+          <MenuItem value="sec-toggle">{@render mi(isClosed ? ICON.expand : ICON.collapse)}{isClosed ? 'Expand section' : 'Collapse section'}</MenuItem>
+          {#if at.id === 'pages'}
+            <MenuSeparator />
+            <MenuItem value="new">{@render mi(ICON.plus)}New page</MenuItem>
+            <MenuItem value="sec-expand-subs" disabled={!parents.some((id) => sec?.ids.has(id) && !expanded.has(id))}>{@render mi(ICON.expand)}Expand all sub-pages</MenuItem>
+            <MenuItem value="sec-collapse-subs" disabled={!expandedList.some((id) => sec?.ids.has(id) && parents.includes(id))}>{@render mi(ICON.collapse)}Collapse all sub-pages</MenuItem>
+          {/if}
+        {:else if at?.kind === 'empty'}
+          {#if !showArchived}
+            <MenuItem value="new">{@render mi(ICON.plus)}New page</MenuItem>
+            <MenuItem value="import">{@render mi(ICON.upload)}Import .md…</MenuItem>
+            <MenuSeparator />
+          {/if}
+          <MenuItem value="expand-all" disabled={!parents.some((p) => !expanded.has(p))}>{@render mi(ICON.expand)}Expand all</MenuItem>
+          <MenuItem value="collapse-all" disabled={!expandedList.some((id) => parents.includes(id))}>{@render mi(ICON.collapse)}Collapse all</MenuItem>
+          <MenuSeparator />
+          <MenuItem value="archived">{@render mi(showArchived ? ICON.back : ICON.archive)}{showArchived ? 'Back to notes' : `Show archived${archivedCount ? ` (${archivedCount})` : ''}`}</MenuItem>
+          <MenuItem value="select-all" shortcut="mod+a" disabled={!visible.length}>{@render mi(ICON.all)}Select all</MenuItem>
+        {/if}
       {/snippet}
     </MenuContent>
   </Menu>
 
   <Popover container={popupRoot} controller={iconPop} onOpenChange={(o) => (iconOpen = o)}>
-    <PopoverContent class="pop-icon" side={iconSide} align="start" initialFocus="[data-autofocus]">
+    <PopoverContent
+      class="pop-icon"
+      side={iconSide}
+      sideOffset={iconOffset}
+      align="start"
+      initialFocus="[data-autofocus]"
+      finalFocus={() => (iconFor ? rowEl(iconFor) : sideEl?.querySelector<HTMLElement>('.bulk [aria-label="Icon"]')) ?? null}
+    >
       {#snippet children(s: PopoverContentState<{ ids: string[]; value?: string }>)}
         {#key s.payload}
           <IconPicker
@@ -904,7 +1503,14 @@
   </Popover>
 
   <Popover container={popupRoot} controller={groupPop}>
-    <PopoverContent class="pop-group" side="top" align="start" initialFocus="input">
+    <PopoverContent
+      class="pop-group"
+      side={groupSide}
+      sideOffset={groupOffset}
+      align="start"
+      initialFocus="input"
+      finalFocus={() => (groupSide === 'bottom' && anchor ? rowEl(anchor.key) : sideEl?.querySelector<HTMLElement>('.bulk [aria-label="Group"]')) ?? null}
+    >
       <PopoverTitle class="pop-title">Group into a new page</PopoverTitle>
       <form class="group-form" onsubmit={finishGroup}>
         <Input bind:value={groupName} placeholder="Name of the new page" aria-label="Name of the new page" />
@@ -913,9 +1519,53 @@
     </PopoverContent>
   </Popover>
 
+  <Popover container={popupRoot} controller={movePop}>
+    <PopoverContent class="pop-move" style="width:{moveW}px" side="bottom" align="start" initialFocus="input" finalFocus={() => (moveFor ? rowEl(moveFor.key) : null)}>
+      <PopoverTitle class="pop-title">{moveFor && moveFor.ids.length > 1 ? `Move ${moveFor.ids.length} notes to` : `Move “${fullTitleOf(byId.get(moveFor?.ids[0] ?? ''))}” to`}</PopoverTitle>
+      <Input
+        class="move-q"
+        bind:value={moveQ}
+        placeholder="Search pages"
+        aria-label="Search pages"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="{uid}-move-list"
+        aria-activedescendant={moveAt >= 0 ? `${uid}-move-${moveAt}` : undefined}
+        spellcheck="false"
+        onkeydown={onMoveKey}
+      />
+      <div class="move-list" id="{uid}-move-list" role="listbox" aria-label="Pages">
+        {#each moveOpts as o, i (o.id)}
+          <!-- the keys are the search field's (a combobox): it moves the active option -->
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <div
+            id="{uid}-move-{i}"
+            class="move-opt"
+            role="option"
+            tabindex="-1"
+            aria-selected={i === moveAt}
+            aria-disabled={o.here}
+            data-active={i === moveAt ? '' : undefined}
+            data-here={o.here ? '' : undefined}
+            style="--d:{o.depth}"
+            onpointermove={() => !o.here && (moveAt = i)}
+            onclick={() => !o.here && pickMove(o.id)}
+          >
+            {#if o.id}<NoteIcon icon={o.icon} fallback={o.task ? 'check' : 'file'} />{:else}<svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d={LINE_ICONS.home} /></svg>{/if}
+            <span class="t">{o.title}</span>
+            {#if o.here}<span class="m">here</span>{/if}
+          </div>
+        {:else}
+          <p class="empty">no pages match</p>
+        {/each}
+      </div>
+    </PopoverContent>
+  </Popover>
+
   <AlertDialog container={popupRoot} controller={confirmDelete.controller}>
     <AlertDialogBackdrop class="dlg-backdrop" />
-    <AlertDialogContent class="dlg">
+    <!-- focus goes back to a row in askDelete, the rows it was on may be gone -->
+    <AlertDialogContent class="dlg" finalFocus="none">
       {#snippet children(s: DialogContentState<{ count: number; title: string; names: string; kids: boolean }>)}
         <AlertDialogTitle class="dlg-title">{s.payload && s.payload.count > 1 ? `Delete ${s.payload.count} notes?` : `Delete “${s.payload?.title ?? ''}”?`}</AlertDialogTitle>
         <AlertDialogDescription class="dlg-text">

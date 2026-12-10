@@ -3,7 +3,8 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import type { Config } from '../../core/types';
   import { codeReady, renderMarkdown, toggleTask } from './markdown';
-  import { addComment, ancestors, createNote, deleteComment, editComment, resolveComment, deleteNote, moveNote, notes, noteSpace, setArchived, sortNotes, timeAgo, titleOf, togglePin, updateNote } from './store';
+  import { addComment, ancestors, createNote, deleteComment, editComment, resolveComment, deleteNote, moveNote, notes, noteSpace, renameNote, setArchived, sortNotes, timeAgo, titleOf, togglePin, updateNote, withTitle } from './store';
+  import { openWidget } from '../../core/workspace';
   import { activeSpace, spaceForNew, visibleIn } from '../../core/spaces';
   import DatePicker from '../../ui/DatePicker.svelte';
   import NoteSidebar from './NoteSidebar.svelte';
@@ -137,13 +138,30 @@
     tick().then(() => setTimeout(() => editor?.setCursor(2), 0));
   }
 
-  /** Delete the open note (the title bar has asked first). */
-  function remove() {
-    if (!current) return;
-    const id = current.id;
-    loadedId = null;
+  /** Delete a note the title bar asked about (by id: the open note may have changed while it asked). */
+  function remove(id: string) {
+    const open = id === current?.id;
+    if (open) loadedId = null;
     deleteNote(id);
-    updateConfig({ noteId: null });
+    if (open || id === config.noteId) updateConfig({ noteId: null });
+  }
+
+  /** A note from the list in a pane of its own, beside this one. */
+  function openInNewPane(id: string) {
+    flush();
+    openWidget('notes', { noteId: id }, { reuse: false, from: paneId });
+  }
+
+  /** A new title from the list: the open note's goes through the editor, so its draft keeps it. */
+  function rename(id: string, title: string) {
+    if (current && id === current.id) {
+      flush();
+      const next = withTitle(draft, title);
+      if (editor) editor.setText(next);
+      draft = next;
+      saved = false;
+      flush();
+    } else renameNote(id, title);
   }
 
   function setMode(m: Mode) {
@@ -512,15 +530,18 @@
 
   /* ------------------------------------------------------ import/export */
 
-  function exportNote() {
-    if (!current) return;
+  /** Download a note as .md: the open one (default), or another from the list. */
+  function exportNote(id?: string) {
+    const n = id ? $notes.find((x) => x.id === id) : current;
+    if (!n) return;
     flush();
+    const body = n.id === current?.id ? draft : n.body;
     const name =
-      titleOf(current)
+      titleOf(n)
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '') || 'note';
-    const url = URL.createObjectURL(new Blob([draft], { type: 'text/markdown' }));
+    const url = URL.createObjectURL(new Blob([body], { type: 'text/markdown' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = `${name}.md`;
@@ -578,6 +599,10 @@
         onImport={() => fileInput.click()}
         onArchivedView={(on) => updateConfig({ archived: on, noteId: null })}
         onClose={() => (sidebarOpen = false)}
+        onOpenNewPane={openInNewPane}
+        onRename={rename}
+        onExport={exportNote}
+        onFlush={flush}
       />
     {/snippet}
     {#snippet main()}
@@ -595,7 +620,7 @@
       onPin={() => current && togglePin(current.id)}
       onArchive={(on) => current && setArchived(current.id, on)}
       onComments={() => setShowComments(!showComments)}
-      onExport={exportNote}
+      onExport={() => exportNote()}
       onDelete={remove}
     />
 
@@ -839,10 +864,6 @@
   }
   .txt:hover {
     color: var(--hl1);
-  }
-  .danger.armed {
-    color: #fff;
-    background: #e5484d;
   }
   .work {
     position: relative;

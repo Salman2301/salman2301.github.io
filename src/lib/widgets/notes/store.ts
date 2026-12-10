@@ -82,6 +82,60 @@ export function titleOf(note: Note | undefined): string {
   return clean.slice(0, 60) || 'Untitled';
 }
 
+/**
+ * The whole title, for showing (titleOf is cut at 60 characters, and links
+ * written as [@note: <title>] match that cut form, so it stays as it is).
+ * Long titles are cut by CSS, with an ellipsis.
+ */
+export function fullTitleOf(note: Note | undefined): string {
+  if (!note) return 'Untitled';
+  const line = note.body.split('\n').find((l) => l.trim()) ?? '';
+  return line.replace(/^#+\s*/, '').replace(/[*_`>]/g, '').trim() || 'Untitled';
+}
+
+/**
+ * `body` with its title set to `title`: the first line, when that is a
+ * heading, gets the new text (keeping its level); otherwise a heading goes
+ * on top.
+ */
+export function withTitle(body: string, title: string): string {
+  const t = title.replace(/\s+/g, ' ').trim();
+  const lines = body.split('\n');
+  const i = lines.findIndex((l) => l.trim());
+  const m = i >= 0 ? lines[i].trim().match(/^(#{1,6})(\s|$)/) : null;
+  if (m) {
+    lines[i] = `${m[1]} ${t}`;
+    return lines.join('\n');
+  }
+  return i < 0 ? `# ${t}\n` : `# ${t}\n\n${body}`;
+}
+
+/** Give a note a new title (its first heading line). */
+export function renameNote(id: string, title: string) {
+  const n = get(notes).find((x) => x.id === id);
+  if (n) updateNote(id, withTitle(n.body, title));
+}
+
+/**
+ * A copy of a note (its text, with " (copy)" after the title, and its icon)
+ * in the same space, under the same parent. `body` is the text to copy when
+ * the store's is behind (the note open in an editor). The caller puts it in
+ * place among its siblings.
+ */
+export function duplicateNote(id: string, body?: string): Note | undefined {
+  const src = get(notes).find((n) => n.id === id);
+  if (!src) return undefined;
+  const text = body ?? src.body;
+  const t = Date.now();
+  const note: Note = { id: makeId(), body: withTitle(text, `${fullTitleOf({ ...src, body: text })} (copy)`), createdAt: t, updatedAt: t, order: src.order ?? 0 };
+  if (src.spaceId) note.spaceId = src.spaceId;
+  if (src.parentId) note.parentId = src.parentId;
+  if (src.icon) note.icon = src.icon;
+  if (src.archived) note.archived = t;
+  notes.update((l) => [note, ...l]);
+  return note;
+}
+
 export const noteSpace = (n: Note): string => n.spaceId ?? INBOX_ID;
 
 /** Pinned first, then the order set by dragging (new notes start at the top). */

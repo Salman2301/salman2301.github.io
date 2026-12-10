@@ -98,6 +98,21 @@ export const SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
+    title: 'Note list',
+    where: 'with a note in the list focused',
+    items: [
+      { keys: [['right-click'], ['Shift', 'F10']], does: 'the note\'s menu (on a selected note: for all of them)' },
+      { keys: [['Enter'], ['Mod', 'Enter']], does: 'open it / open it in a new pane' },
+      { keys: [['F2']], does: 'rename it' },
+      { keys: [['Mod', 'D']], does: 'duplicate it' },
+      { keys: [['Space'], ['Mod', 'click']], does: 'select it (Shift for a range)' },
+      { keys: [['Mod', 'A'], ['Esc']], does: 'select every note shown / clear the selection' },
+      { keys: [['Mod', 'Shift', '↑'], ['Mod', 'Shift', '↓']], does: 'move it up / down' },
+      { keys: [['Mod', 'Shift', '→'], ['Mod', 'Shift', '←']], does: 'under the note above / out of its parent' },
+      { keys: [['Delete']], does: 'delete it (asks first)' },
+    ],
+  },
+  {
     title: 'Calendar',
     where: 'with the calendar focused',
     items: [
