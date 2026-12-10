@@ -16,7 +16,7 @@
  *   node mcp/server.mjs --file ~/Documents/workspace --http   on http://127.0.0.1:8787/mcp
  *   node mcp/server.mjs --cloud https://host --token <token>  the sync server
  *
- * No dependencies beyond the repo's own (esbuild, which comes with vite).
+ * No dependencies beyond the repo's own (esbuild, a devDependency).
  */
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';

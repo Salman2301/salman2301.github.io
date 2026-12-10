@@ -1,0 +1,1235 @@
+/*
+ * Styles for the UI SDK parts of the notes widget. The parts render inside
+ * their own components, so they are styled here by class and by their
+ * data-slot / state attributes rather than in a component's scoped <style>.
+ * Popups render in place (in the top layer), so `.notes` reaches them too.
+ */
+
+.notes {
+  /* blue means "selected" (and where a drag drops); keyboard focus has one
+     neutral ring everywhere, so it competes with neither blue nor the accent */
+  --sel: #3b82f6;
+  --sel-bg: color-mix(in srgb, var(--sel) 22%, transparent);
+  --focus: color-mix(in srgb, var(--t2) 60%, transparent);
+  --danger: #f87171;
+}
+.notes svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ------------------------------------------------------------ the split */
+
+.notes .split {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  position: relative;
+  height: 100%;
+}
+.notes .split-group {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+.notes .split-side,
+.notes .split-main {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+}
+.notes .split-handle {
+  position: relative;
+  /* above both panels, so its grab area reaches over the editor's edge too */
+  z-index: 3;
+  width: 1px;
+  background: color-mix(in srgb, var(--bg2) 80%, transparent);
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+  transition: background 0.12s;
+}
+.notes .split-handle::after {
+  /* a 11px grab area centred on the 1px line */
+  content: '';
+  position: absolute;
+  inset: 0 -5px;
+  cursor: col-resize;
+}
+.notes .split-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border: 0;
+  padding: 0;
+  background: rgb(0 0 0 / 0.45);
+  cursor: default;
+}
+.notes .split-handle:is([data-hovering], [data-dragging], :focus-visible) {
+  background: var(--hl1);
+  box-shadow: 0 0 0 1px var(--hl1);
+}
+.notes .main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ------------------------------------------------------------ sidebar */
+
+.notes .side {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  background: color-mix(in srgb, var(--bg2) 14%, var(--bg1));
+  font-size: 12px;
+}
+.notes .side svg {
+  stroke-width: 1.8;
+}
+.notes .split {
+  container: notes-split / inline-size;
+}
+.notes .side.overlay {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 5;
+  width: min(280px, 88%);
+  border-right: 1px solid color-mix(in srgb, var(--bg2) 80%, transparent);
+  box-shadow: 12px 0 30px -12px rgba(0, 0, 0, 0.6);
+}
+/* a phone-sized pane: the list takes it all (a strip of editor beside it is no use) */
+@container notes-split (max-width: 479px) {
+  .notes .side.overlay {
+    width: 100%;
+    border-right: 0;
+  }
+}
+.notes .side .close {
+  flex: 0 0 auto;
+  min-width: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--t1);
+  font-size: 18px;
+  line-height: 1;
+}
+.notes .side .close:is(:hover, :focus-visible) {
+  color: var(--t2);
+  background: color-mix(in srgb, var(--bg2) 70%, transparent);
+  outline: none;
+}
+.notes .side-head {
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+}
+.notes .search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--bg2) 80%, transparent);
+  background: var(--bg1);
+  color: var(--t1);
+}
+.notes .search:focus-within {
+  border-color: var(--focus);
+}
+.notes .search > svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+}
+.notes .search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  color: var(--t2);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.notes .search-input::-webkit-search-cancel-button {
+  display: none;
+}
+.notes .search-clear {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  color: var(--t1);
+  font-size: 14px;
+  line-height: 1;
+  visibility: hidden;
+}
+.notes .search-clear[data-filled] {
+  visibility: visible;
+}
+.notes .search-clear:hover {
+  color: var(--hl1);
+}
+.notes .new {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 0 7px;
+  border-radius: 7px;
+  background: var(--hl1);
+  color: var(--bg1);
+  font-weight: 700;
+  font-size: 12px;
+}
+.notes .new svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+.notes .new:hover {
+  filter: brightness(1.1);
+}
+.notes .new:focus-visible {
+  outline: 2px solid var(--t2);
+  outline-offset: 1px;
+}
+.notes .list {
+  flex: 1;
+  overflow: auto;
+  padding: 0 6px 8px;
+}
+
+/* sections */
+.notes .sec-head {
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+}
+.notes .sec {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 3px 4px;
+  border-radius: 5px;
+  color: var(--t1);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: left;
+  outline: none;
+}
+.notes .sec:hover,
+.notes .sec:focus-visible {
+  color: var(--t2);
+}
+.notes .sec:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.notes .sec .n {
+  letter-spacing: 0;
+  opacity: 0.7;
+}
+.notes .caret {
+  width: 9px;
+  height: 9px;
+  stroke-width: 2.2;
+  transition: transform 0.12s;
+}
+.notes .sec[data-open] .caret {
+  transform: rotate(90deg);
+}
+.notes .sec-add {
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--t1);
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0;
+}
+.notes .sec-head:hover .sec-add,
+.notes .sec-add:focus-visible {
+  opacity: 1;
+}
+.notes .sec-add:hover {
+  color: var(--hl1);
+}
+
+/* the tree */
+.notes .side [data-slot='tree-group'] {
+  display: flex;
+  flex-direction: column;
+}
+.notes .tree {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.notes .side [data-slot='tree-item'] {
+  outline: none;
+}
+.notes .side .row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding-right: 2px;
+  border-radius: 6px;
+  color: var(--t2);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.notes .side .row[data-drop-target] {
+  cursor: grab;
+}
+.notes .side.dragging .row {
+  cursor: grabbing;
+}
+.notes .side .row:hover {
+  background: color-mix(in srgb, var(--bg2) 50%, transparent);
+}
+/* the open note: the accent, plus a bar at its left edge and a bold title, so
+   it stays apart from the (blue) selection in themes whose accent is blue too */
+.notes .side .row[data-current] {
+  background: color-mix(in srgb, var(--hl1) 16%, transparent);
+}
+.notes .side .row[data-current]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--hl1);
+  pointer-events: none;
+}
+.notes .side .row[data-current] .t {
+  color: var(--hl1);
+  font-weight: 600;
+}
+/* selected notes: blue */
+.notes .side .row[data-selected] {
+  background: var(--sel-bg);
+}
+.notes .side .row[data-selected][data-current] {
+  background: color-mix(in srgb, var(--sel) 22%, color-mix(in srgb, var(--hl1) 12%, transparent));
+}
+.notes .side [data-slot='tree-item']:focus-visible > .row {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+.notes .side .row[data-dragging] {
+  opacity: 0.4;
+}
+/* while dragging, rows show no hover buttons */
+.notes .side.dragging .row :is(.add, .more) {
+  opacity: 0 !important;
+}
+.notes .side.dragging .row[data-dragging] .box:not([data-checked]) {
+  opacity: 0;
+}
+/* the drop line starts where the note will sit: after the box, at the target's depth.
+   "after" goes below the whole branch (on the item), "before" above the row */
+.notes .side .row[data-drop='before']::before,
+.notes .side [data-slot='tree-item'][data-drop-after]::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--depth, 0) * 14px + 20px);
+  right: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--sel);
+  pointer-events: none;
+}
+.notes .side .row[data-drop='before']::before {
+  top: -1px;
+}
+.notes .side [data-slot='tree-item'][data-drop-after] {
+  position: relative;
+}
+.notes .side [data-slot='tree-item'][data-drop-after]::after {
+  bottom: -1px;
+}
+.notes .side .row[data-drop='inside'] {
+  /* stronger than a selected row's fill, so a selected target still shows it */
+  box-shadow: inset 0 0 0 2px var(--sel);
+  background: color-mix(in srgb, var(--sel) 38%, transparent);
+}
+
+/* the box shows on hover, and on every row once something is selected; its
+   slot is always there, so nothing in the row moves when it shows */
+.notes .side .box {
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+  margin: 0 3px 0 2px;
+  border: 1.5px solid color-mix(in srgb, var(--t1) 70%, transparent);
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.notes .side .row:hover .box,
+.notes .side.selecting .box {
+  opacity: 1;
+}
+.notes .side .box[data-checked] {
+  background: var(--sel);
+  border-color: var(--sel);
+}
+.notes .side .box-ind {
+  width: 6px;
+  height: 3px;
+  border: 2px solid #fff;
+  border-top: 0;
+  border-right: 0;
+  transform: rotate(-45deg) translate(1px, -1px);
+}
+.notes .side .tw {
+  /* the indent sits after the box, so boxes line up down the list */
+  margin-left: calc(var(--depth, 0) * 14px);
+  flex: 0 0 16px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--t1);
+}
+.notes .side [data-slot='tree-indicator'].tw:hover {
+  background: color-mix(in srgb, var(--bg2) 70%, transparent);
+  color: var(--hl1);
+}
+.notes .side .tw svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2;
+  transition: transform 0.12s;
+}
+.notes .side .tw[data-expanded] svg {
+  transform: rotate(90deg);
+}
+.notes .side .ico {
+  flex: 0 0 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--t1);
+}
+.notes .side .ico:hover,
+.notes .side .ico[data-open] {
+  background: color-mix(in srgb, var(--bg2) 80%, transparent);
+  color: var(--t2);
+}
+.notes .side .t {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-left: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* the meta (time, "in <parent>", a count) keeps its size and the title gives
+   way, up to 45% of the row; a list too narrow for both hides the meta */
+.notes .side .list {
+  container: side-list / inline-size;
+}
+.notes .side .m {
+  flex: 0 0 auto;
+  max-width: 45%;
+  min-width: 0;
+  padding: 0 4px 0 6px;
+  font-size: 10.5px;
+  color: var(--t1);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* + and … sit over the right end of the row (where the meta was) */
+.notes .side .add,
+.notes .side .more {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--t1);
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0;
+  pointer-events: none;
+}
+.notes .side .more {
+  right: 3px;
+}
+.notes .side .add {
+  right: 22px;
+}
+.notes .side .more svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3;
+}
+.notes .side:not(.touch) .row:is(:hover, [data-menu-open]) :is(.add, .more) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.notes .side:not(.touch) .row:is(:hover, [data-menu-open]) {
+  padding-right: 24px;
+}
+.notes .side:not(.touch) .row:is(:hover, [data-menu-open]):has(.add) {
+  padding-right: 44px;
+}
+.notes .side:not(.touch) .row:is(:hover, [data-menu-open]) .m {
+  display: none;
+}
+/* a search result's "in <parent> · time" gives the title most of the row */
+.notes .side .in-search .m {
+  max-width: 28%;
+}
+@container side-list (max-width: 200px) {
+  .notes .side .m {
+    display: none;
+  }
+}
+/* a coarse pointer: finger-sized hit areas, even before the list knows it is touch */
+@media (pointer: coarse) {
+  .notes .side .row {
+    height: 38px;
+  }
+  .notes .side .box {
+    position: relative;
+  }
+  .notes .side .box::before {
+    content: '';
+    position: absolute;
+    inset: -9px;
+  }
+  .notes .side .tw {
+    flex-basis: 26px;
+    height: 34px;
+  }
+  .notes .side :is(.add, .more) {
+    width: 32px;
+    height: 32px;
+  }
+  .notes .side .add {
+    right: 36px;
+  }
+}
+/* touch: no hover, so … always shows, and the rows are finger-sized */
+.notes .side.touch .row {
+  height: 38px;
+}
+.notes .side.touch .more {
+  position: static;
+  translate: none;
+  flex: 0 0 34px;
+  height: 34px;
+  opacity: 1;
+  pointer-events: auto;
+}
+.notes .side.touch .box {
+  flex-basis: 18px;
+  width: 18px;
+  height: 18px;
+  margin: 0 6px 0 4px;
+}
+.notes .side.touch .tw {
+  flex-basis: 26px;
+  height: 34px;
+}
+.notes .side.touch .ico {
+  flex-basis: 28px;
+  height: 34px;
+}
+.notes .side :is(.add, .more):hover {
+  color: var(--hl1);
+  background: color-mix(in srgb, var(--bg2) 70%, transparent);
+}
+.notes .side .empty {
+  margin: 0;
+  padding: 8px;
+  font-size: 11.5px;
+  color: var(--t1);
+}
+.notes .side .link {
+  color: var(--hl1);
+  text-decoration: underline;
+}
+.notes .side-foot {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--t1);
+  border-top: 1px dashed var(--bg2);
+}
+.notes .foot-btn:hover,
+.notes .foot-btn:focus-visible {
+  color: var(--hl1);
+  outline: none;
+}
+.notes .side .hint {
+  margin-left: auto;
+  opacity: 0.6;
+  white-space: nowrap;
+}
+
+/* the bulk bar */
+.notes .bulk {
+  margin: 6px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--sel) 45%, var(--bg2));
+  background: color-mix(in srgb, var(--sel) 12%, var(--bg1));
+  box-shadow: 0 6px 18px -8px rgb(0 0 0 / 0.35);
+}
+.notes .bulk-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+.notes .bulk .c {
+  color: color-mix(in srgb, var(--sel) 70%, var(--t2));
+  font-weight: 700;
+  font-size: 12px;
+}
+.notes .bulk .x {
+  font-size: 11px;
+  color: var(--t1);
+}
+.notes .bulk .x:hover {
+  color: var(--t2);
+}
+.notes .acts {
+  display: flex;
+  gap: 2px;
+}
+.notes .acts .a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--t2);
+  font-size: 11.5px;
+  outline: none;
+}
+.notes .acts .a.move {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.notes .acts .a:hover,
+.notes .acts .a.on,
+.notes .acts .a[data-open] {
+  background: color-mix(in srgb, var(--bg2) 70%, transparent);
+}
+.notes .acts .a:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.notes .acts .a.on {
+  color: var(--hl1);
+}
+.notes .acts .a svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+}
+.notes .acts .a.danger {
+  color: var(--danger);
+}
+
+/* ------------------------------------------------------------ title bar */
+
+.notes .bar {
+  /* the controls below fold away by the bar's own width (the pane's, not the window's) */
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--bg2) 80%, transparent);
+  white-space: nowrap;
+  font-size: 13px;
+}
+.notes .bar-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.notes .bar > * {
+  flex-shrink: 0;
+}
+.notes .bar .icon-btn {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  border: 1px solid var(--bg2);
+  color: var(--t1);
+  outline: none;
+}
+.notes .bar .icon-btn svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.5;
+}
+.notes .bar .icon-btn:is(:hover, :focus-visible) {
+  color: var(--t2);
+  border-color: var(--t1);
+  background: color-mix(in srgb, var(--bg2) 50%, transparent);
+}
+.notes .title-ico {
+  flex: 0 0 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--t1);
+}
+.notes .title-ico:hover,
+.notes .title-ico[data-open] {
+  background: color-mix(in srgb, var(--bg2) 70%, transparent);
+  color: var(--t2);
+}
+.notes .bar .title {
+  flex: 1 1 auto;
+  min-width: 48px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--hl1);
+  font-weight: 600;
+}
+.notes .bar .crumb {
+  color: var(--t1);
+  font-weight: 400;
+}
+.notes .bar .crumb:is(:hover, :focus-visible) {
+  color: var(--t2);
+  text-decoration: underline;
+  outline: none;
+}
+.notes .bar .sep {
+  margin: 0 5px;
+  color: var(--t1);
+  font-weight: 400;
+}
+.notes .bar .arch {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--t1);
+}
+.notes .modes {
+  position: relative;
+  display: flex;
+  height: 22px;
+  box-sizing: border-box;
+  border: 1px solid var(--bg2);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.notes .modes-ind {
+  position: absolute;
+  top: var(--segmented-control-indicator-top);
+  left: var(--segmented-control-indicator-left);
+  width: var(--segmented-control-indicator-width);
+  height: var(--segmented-control-indicator-height);
+  background: var(--hl1);
+  transition: left 0.15s, width 0.15s;
+}
+.notes .mode {
+  position: relative;
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--t1);
+  outline: none;
+}
+.notes .mode[data-checked] {
+  color: var(--bg1);
+}
+.notes .mode:focus-visible {
+  text-decoration: underline;
+}
+.notes .space-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 130px;
+  height: 22px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--bg2);
+  border-radius: 6px;
+  background: var(--bg1);
+  color: var(--t1);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.notes .space-pick:is(:hover, [data-open], :focus-visible) {
+  border-color: var(--focus);
+  color: var(--t2);
+  outline: none;
+}
+.notes .space-pick [data-slot='select-value'] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.notes .space-pick .chev {
+  flex: 0 0 10px;
+  width: 10px;
+  height: 10px;
+  stroke-width: 2;
+}
+.notes .bar .title.empty {
+  color: var(--t1);
+  font-weight: 400;
+  font-style: italic;
+}
+.notes .bar .txt {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--t1);
+  outline: none;
+}
+.notes .bar .txt:is(:hover, :focus-visible) {
+  color: var(--t2);
+  background: color-mix(in srgb, var(--bg2) 70%, transparent);
+}
+.notes .bar .txt:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.notes .bar .txt.on {
+  color: var(--t2);
+  background: color-mix(in srgb, var(--bg2) 50%, transparent);
+}
+.notes .bar .txt .count {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--hl1);
+  color: var(--bg1);
+  font-size: 10px;
+  font-weight: 700;
+}
+.notes .bar .danger {
+  color: color-mix(in srgb, var(--danger) 80%, var(--t1));
+}
+.notes .bar .txt.danger:is(:hover, :focus-visible) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+.notes .bar .bar-more {
+  display: none;
+}
+.notes .bar .bar-more svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3;
+}
+/* a narrow pane: the actions fold into "…", then the mode and the space too */
+@container (max-width: 620px) {
+  .notes .bar .bar-acts {
+    display: none;
+  }
+  .notes .bar .bar-more {
+    display: grid;
+  }
+}
+@container (max-width: 440px) {
+  .notes .bar :is(.modes, .space-pick) {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .notes .bar :is(.icon-btn, .title-ico) {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+  }
+}
+
+/* ------------------------------------------------------------ popups */
+
+.notes :is(.pop-menu, .pop-list, .pop-icon, .pop-group, .dlg) {
+  margin: 0;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--bg2);
+  background: var(--bg1);
+  color: var(--t2);
+  font-size: 12px;
+  box-shadow: 0 14px 40px -10px rgba(0, 0, 0, 0.7);
+  transition: opacity 0.1s, transform 0.1s;
+}
+.notes :is(.pop-menu, .pop-list, .pop-icon, .pop-group):is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+  transform: translateY(-2px);
+}
+.notes :is(.pop-menu, .pop-list) {
+  min-width: 170px;
+  max-height: 320px;
+  overflow: auto;
+}
+/* a submenu's trigger is a menu-trigger inside the menu */
+.notes :is([data-slot='menu-item'], [data-slot='menu-radio-item'], [data-slot='menu-content'] [data-slot='menu-trigger'], [data-slot='select-item']) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 5px;
+  cursor: default;
+  outline: none;
+  white-space: nowrap;
+}
+.notes :is([data-slot='menu-item'], [data-slot='menu-radio-item'], [data-slot='menu-content'] [data-slot='menu-trigger'], [data-slot='select-item']):is([data-highlighted], [data-open]) {
+  background: color-mix(in srgb, var(--bg2) 80%, transparent);
+}
+.notes [data-slot='menu-radio-item'][data-checked] {
+  color: var(--hl1);
+}
+.notes [data-slot='menu-content'] [data-slot='menu-trigger']::after {
+  content: '›';
+  margin-left: auto;
+  color: var(--t1);
+}
+.notes [data-slot='select-item'][data-selected] {
+  color: var(--hl1);
+}
+.notes [data-slot='menu-item'][data-destructive] {
+  color: var(--danger);
+}
+.notes [data-slot='menu-item'][data-disabled] {
+  opacity: 0.45;
+}
+.notes [data-slot='menu-separator'] {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--bg2);
+}
+.notes .tip {
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: var(--bg2);
+  color: var(--t2);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.notes .tip:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+}
+.notes .pop-group {
+  padding: 8px;
+  width: 240px;
+}
+.notes .pop-title {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--t1);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.notes .group-form {
+  display: flex;
+  gap: 4px;
+}
+.notes .group-form [data-slot='input'] {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--bg2);
+  background: var(--bg1);
+  color: var(--t2);
+  font: inherit;
+  outline: none;
+}
+.notes .group-form [data-slot='input']:focus {
+  border-color: var(--focus);
+}
+.notes .group-form .go {
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--hl1);
+  color: var(--bg1);
+  font-weight: 700;
+}
+
+/* the confirm dialog */
+.notes .dlg-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.55);
+}
+.notes .dlg {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  width: min(340px, calc(100vw - 32px));
+  padding: 16px;
+}
+.notes .dlg-backdrop:is([data-starting-style], [data-ending-style]),
+.notes .dlg:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+}
+.notes .dlg-backdrop,
+.notes .dlg {
+  transition: opacity 0.12s;
+}
+.notes .dlg-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.notes .dlg-text {
+  margin: 0 0 14px;
+  color: var(--t1);
+}
+.notes .dlg-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.notes .dlg-btn {
+  padding: 4px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--bg2);
+  color: var(--t2);
+}
+.notes .dlg-btn:is(:hover, :focus-visible) {
+  border-color: var(--t1);
+  outline: none;
+}
+.notes .dlg-btn.danger {
+  border-color: #e5484d;
+  background: #e5484d;
+  color: #fff;
+  font-weight: 700;
+}
+.notes .dlg-btn.danger:focus-visible {
+  box-shadow: 0 0 0 2px var(--bg1), 0 0 0 3px #e5484d;
+}
+
+/* the icon picker */
+.notes .pop-icon {
+  /* one fixed size for both tabs, so it never moves or flips while open */
+  width: 272px;
+  height: 320px;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 8px;
+}
+.notes .picker .head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.notes .picker .tabs {
+  display: flex;
+  gap: 2px;
+}
+.notes .picker [data-slot='tabs-tab'],
+.notes .picker .rm {
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--t1);
+  outline: none;
+}
+.notes .picker [data-slot='tabs-tab'][data-selected] {
+  color: var(--t2);
+  background: color-mix(in srgb, var(--bg2) 70%, transparent);
+}
+.notes .picker [data-slot='tabs-tab']:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.notes .picker .rm:hover {
+  color: var(--hl1);
+}
+.notes .picker .q {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--bg2);
+  background: color-mix(in srgb, var(--bg2) 20%, var(--bg1));
+  color: var(--t2);
+  font: inherit;
+  outline: none;
+}
+.notes .picker .q:focus {
+  border-color: var(--focus);
+}
+.notes .picker .colors {
+  display: flex;
+  gap: 5px;
+  margin: 7px 2px 2px;
+}
+.notes .picker .sw {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  outline: 1px solid transparent;
+}
+.notes .picker .sw.none {
+  background: var(--t2);
+}
+.notes .picker .sw[data-checked] {
+  border-color: var(--bg1);
+  outline-color: var(--t2);
+}
+.notes .picker .sw:focus-visible {
+  outline-color: var(--focus);
+}
+.notes .picker .grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  grid-auto-rows: 29px;
+  align-content: start;
+  gap: 2px;
+  /* the same height on both tabs (the emoji tab has no colour row), so the popover doesn't jump;
+     a fade at the bottom says it scrolls */
+  height: 198px;
+  overflow: auto;
+  margin-top: 6px;
+  padding-bottom: 12px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+}
+.notes .picker .grid.emoji-grid {
+  height: 222px; /* 198 + the colour row's 24 */
+}
+.notes .picker .cell {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--t2);
+  outline: none;
+}
+.notes .picker .cell:hover,
+.notes .picker .cell:focus-visible {
+  background: color-mix(in srgb, var(--bg2) 70%, transparent);
+}
+.notes .picker .cell svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.8;
+}
+.notes .picker .cell[aria-current] {
+  background: color-mix(in srgb, var(--hl1) 18%, transparent);
+  box-shadow: inset 0 0 0 1px var(--hl1);
+}
+.notes .picker .cell.emoji {
+  font-size: 17px;
+  line-height: 1;
+}
+.notes .picker .none-found {
+  grid-column: 1 / -1;
+  padding: 8px 4px;
+  color: var(--t1);
+}
+
+/* the copy of a row that follows the pointer while dragging (on <body>, so
+   only the theme's own vars reach it): a small chip, which startDrag puts
+   below and right of the pointer */
+[data-drag-preview] {
+  width: auto !important;
+  max-width: 200px;
+  padding-right: 8px !important;
+  border-radius: 6px;
+  background: color-mix(in srgb, #3b82f6 22%, var(--bg1, #111)) !important;
+  border: 1px solid color-mix(in srgb, #3b82f6 55%, transparent);
+  color: var(--t2, #eee) !important;
+  box-shadow: 0 6px 18px -6px rgb(0 0 0 / 0.45);
+  opacity: 0.92;
+}
+[data-drag-preview] :is(.add, .more, .box, .m, .tw) {
+  display: none !important;
+}
+[data-drag-preview],
+[data-drag-preview] .ico {
+  display: flex !important;
+  align-items: center;
+  gap: 4px;
+}
+[data-drag-preview] .t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-drag-preview] svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+[data-drag-preview][data-count]::after {
+  content: attr(data-count);
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #3b82f6;
+  color: #fff;
+  font: 700 10px/16px sans-serif;
+  text-align: center;
+}
+
+.notes .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

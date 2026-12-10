@@ -36,7 +36,15 @@
   sessions.set(paneId, session);
 
   let entries: Entry[] = session.entries;
-  $: session.entries = entries;
+  /**
+   * Written straight through rather than with `$:`: a command that splits or
+   * moves this pane destroys the component in the same tick, before Svelte 5
+   * would run a `$:` statement, and the line just echoed would be lost.
+   */
+  function setEntries(next: Entry[]) {
+    entries = next;
+    session.entries = next;
+  }
 
   let value = '';
   let input: HTMLInputElement;
@@ -49,7 +57,7 @@
   /* -------------------------------------------------------------- output */
 
   function push(entry: NewEntry) {
-    entries = [...entries, { ...entry, id: nextEntryId++ } as Entry].slice(-400);
+    setEntries([...entries, { ...entry, id: nextEntryId++ } as Entry].slice(-400));
     scrollSoon();
   }
 
@@ -62,7 +70,7 @@
   const render = (component: AnyComponent, props: Record<string, unknown> = {}) =>
     push({ kind: 'component', component, props });
   const clear = () => {
-    entries = [];
+    setEntries([]);
   };
 
   /* ----------------------------------------------------------- execution */

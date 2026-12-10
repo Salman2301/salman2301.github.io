@@ -3,12 +3,13 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import type { Config } from '../../core/types';
   import { codeReady, renderMarkdown, toggleTask } from './markdown';
-  import { addComment, ancestors, createNote, deleteComment, editComment, resolveComment, deleteNote, moveNote, notes, noteSpace, setArchived, setIcon, sortNotes, timeAgo, titleOf, togglePin, updateNote } from './store';
+  import { addComment, ancestors, createNote, deleteComment, editComment, resolveComment, deleteNote, moveNote, notes, noteSpace, setArchived, sortNotes, timeAgo, titleOf, togglePin, updateNote } from './store';
   import { activeSpace, spaceForNew, visibleIn } from '../../core/spaces';
   import DatePicker from '../../ui/DatePicker.svelte';
   import NoteSidebar from './NoteSidebar.svelte';
-  import NoteIcon from './NoteIcon.svelte';
-  import IconPicker from './IconPicker.svelte';
+  import NotesSplit from './NotesSplit.svelte';
+  import NoteTitleBar from './NoteTitleBar.svelte';
+  import './notes-ui.css';
   import { focusOn } from '../pomodoro/engine';
   import { dateToken, openMention, relabel, resolveForHtml, splitLabel, type MentionKind } from '../../core/mentions';
   import { friendlyDate, parseDate, relativeDay } from '../../core/dates';
@@ -27,11 +28,6 @@
    * (like Obsidian's Live Preview). source: plain markdown. read: reading view.
    */
   type Mode = 'live' | 'source' | 'read';
-  const MODES: { id: Mode; title: string }[] = [
-    { id: 'live', title: 'Live preview: rendered, the line you edit shows its markdown' },
-    { id: 'source', title: 'Source: plain markdown' },
-    { id: 'read', title: 'Reading view' },
-  ];
   // Older panes saved edit / split / preview.
   const toMode = (v: unknown): Mode => (v === 'source' || v === 'read' ? v : v === 'preview' ? 'read' : 'live');
 
@@ -53,8 +49,6 @@
   let width = 0;
   let fileInput: HTMLInputElement;
   let sidebarOpen: boolean | null = null; // null = automatic from width
-  let confirmDelete = false;
-  let confirmTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Only the notes of the active space (all of them under "all spaces").
   // Archived notes have a list of their own; one opened from a link still shows.
@@ -62,7 +56,8 @@
   $: showArchived = config.archived === true;
   $: sorted = inSpace.filter((n) => !!n.archived === showArchived);
   $: archivedCount = inSpace.filter((n) => n.archived).length;
-  $: current = inSpace.find((n) => n.id === config.noteId) ?? sorted[0];
+  // an empty archived view keeps a live note in the editor rather than a blank "Untitled"
+  $: current = inSpace.find((n) => n.id === config.noteId) ?? sorted[0] ?? inSpace.find((n) => !n.archived);
   $: narrow = width > 0 && width < 560;
   $: showSidebar = sidebarOpen ?? (!narrow && width > 0);
   $: mode = toMode(config.mode);
@@ -125,11 +120,12 @@
     saveTimer = setTimeout(flush, 400);
   }
 
-  function open(id: string) {
+  /** Open a note. A click in the list keeps focus there (for Shift+arrows), unless the list closes. */
+  function open(id: string, focusEditor = true) {
     flush();
     updateConfig({ noteId: id });
     if (narrow) sidebarOpen = false;
-    tick().then(() => editor?.focus());
+    if (focusEditor || narrow) tick().then(() => editor?.focus());
   }
 
   /** A new note; with `parentId`, a sub-page of that note. */
@@ -141,14 +137,9 @@
     tick().then(() => setTimeout(() => editor?.setCursor(2), 0));
   }
 
+  /** Delete the open note (the title bar has asked first). */
   function remove() {
     if (!current) return;
-    if (!confirmDelete) {
-      confirmDelete = true;
-      confirmTimer = setTimeout(() => (confirmDelete = false), 3000);
-      return;
-    }
-    confirmDelete = false;
     const id = current.id;
     loadedId = null;
     deleteNote(id);
@@ -289,8 +280,17 @@
     if (card?.pinned && !cardEl?.contains(e.target as Node)) card = null;
   }
 
+  let rootEl: HTMLElement;
+
   function onWindowKey(e: KeyboardEvent) {
     if (card && e.key === 'Escape') card = null;
+    // Esc closes the list shown over the editor (when nothing in it, like a
+    // selection or a menu, took the key first), and focus goes back to its toggle
+    else if (e.key === 'Escape' && !e.defaultPrevented && narrow && showSidebar && rootEl?.querySelector('.side')?.contains(e.target as Node)) {
+      e.preventDefault();
+      sidebarOpen = false;
+      tick().then(() => rootEl?.querySelector<HTMLElement>('.bar [aria-label="Toggle note list"]')?.focus());
+    }
   }
 
   $: cardTask = card?.kind === 'task' ? $tasks.find((t) => t.id === card?.id) ?? null : null;
@@ -537,14 +537,6 @@
     open(n.id);
   }
 
-  /* ------------------------------------------------------------- icon */
-
-  let titlePicker: { x: number; y: number } | null = null;
-  function openTitlePicker(e: MouseEvent) {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    titlePicker = { x: r.left, y: r.bottom + 4 };
-  }
-
   /* ------------------------------------------------------------- focus */
 
   let wasFocused = false;
@@ -555,65 +547,57 @@
 
   onDestroy(() => {
     flush();
-    if (confirmTimer) clearTimeout(confirmTimer);
   });
 </script>
 
 <svelte:window on:pointerdown|capture={onWindowDown} on:keydown={onWindowKey} />
 
-<div class="notes" bind:clientWidth={width} data-pane={paneId}>
-  {#if showSidebar}
-    <NoteSidebar
-      list={sorted}
-      all={$notes}
-      currentId={current?.id}
-      {expanded}
-      closed={closedSections}
-      {showArchived}
-      {archivedCount}
-      overlay={narrow}
-      onOpen={open}
-      onNew={newNote}
-      onExpand={setExpanded}
-      onSections={(c) => updateConfig({ closedSections: c })}
-      onImport={() => fileInput.click()}
-      onArchivedView={(on) => updateConfig({ archived: on, noteId: null })}
-    />
-  {/if}
-
+<div class="notes" bind:this={rootEl} bind:clientWidth={width} data-pane={paneId}>
+  <NotesSplit
+    docked={showSidebar && !narrow}
+    overlay={showSidebar && narrow}
+    width={typeof config.sidebarWidth === 'number' ? config.sidebarWidth : undefined}
+    onWidth={(w) => updateConfig({ sidebarWidth: w })}
+    onCloseOverlay={() => (sidebarOpen = false)}
+  >
+    {#snippet sidebar()}
+      <NoteSidebar
+        list={sorted}
+        all={$notes}
+        currentId={current?.id}
+        {expanded}
+        closed={closedSections}
+        {showArchived}
+        {archivedCount}
+        overlay={narrow}
+        stateKey={paneId}
+        onOpen={open}
+        onNew={newNote}
+        onExpand={setExpanded}
+        onSections={(c) => updateConfig({ closedSections: c })}
+        onImport={() => fileInput.click()}
+        onArchivedView={(on) => updateConfig({ archived: on, noteId: null })}
+        onClose={() => (sidebarOpen = false)}
+      />
+    {/snippet}
+    {#snippet main()}
   <section class="main">
-    <div class="bar">
-      <button class="icon-btn" title="Toggle note list" aria-label="Toggle note list" on:click={() => (sidebarOpen = !showSidebar)}>
-        <svg viewBox="0 0 16 16"><line x1="2.5" y1="4" x2="13.5" y2="4" /><line x1="2.5" y1="8" x2="13.5" y2="8" /><line x1="2.5" y1="12" x2="13.5" y2="12" /></svg>
-      </button>
-      {#if current}
-        <button class="title-ico" title="Change icon" aria-label="Change icon" on:click={openTitlePicker}><NoteIcon icon={current.icon} size={15} /></button>
-      {/if}
-      <span class="title">
-        {#each crumbs as c (c.id)}<button class="crumb" title="Open {titleOf(c)}" on:click={() => open(c.id)}>{titleOf(c)}</button><span class="sep">/</span>{/each}{titleOf(current)}{#if current?.archived}<span class="arch"> archived</span>{/if}
-      </span>
-      <div class="modes" role="group" aria-label="View mode">
-        {#each MODES as m}
-          <button class:on={mode === m.id} title={m.title} on:click={() => setMode(m.id)}>{m.id}</button>
-        {/each}
-      </div>
-      {#if current}
-        <select class="space-pick" value={noteSpace(current)} on:change={(e) => current && moveNote(current.id, e.currentTarget.value)} title="Space this note belongs to" aria-label="Space">
-          {#each $projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-        </select>
-        {#if current.archived}
-          <button class="txt" title="Put it back in the note list" on:click={() => current && setArchived(current.id, false)}>restore</button>
-        {:else}
-          <button class="txt" title="Pin to the top" on:click={() => togglePin(current.id)}>{current.pinned ? 'unpin' : 'pin'}</button>
-          <button class="txt" title="Move it out of the list, to the archived notes" on:click={() => current && setArchived(current.id, true)}>archive</button>
-        {/if}
-        <button class="txt" class:on={showComments} title="Comments on this note. Select text and press Mod+Alt+M to add one" aria-pressed={showComments} on:click={() => setShowComments(!showComments)}
-          >comments{#if openComments.length}<span class="count">{openComments.length}</span>{/if}</button
-        >
-        <button class="txt" title="Download as .md" on:click={exportNote}>export</button>
-        <button class="txt danger" class:armed={confirmDelete} on:click={remove}>{confirmDelete ? 'confirm?' : 'delete'}</button>
-      {/if}
-    </div>
+    <NoteTitleBar
+      {current}
+      {crumbs}
+      {mode}
+      {showComments}
+      openComments={openComments.length}
+      onToggleList={() => (sidebarOpen = !showSidebar)}
+      onOpen={open}
+      onMode={setMode}
+      onMove={(space) => current && moveNote(current.id, space)}
+      onPin={() => current && togglePin(current.id)}
+      onArchive={(on) => current && setArchived(current.id, on)}
+      onComments={() => setShowComments(!showComments)}
+      onExport={exportNote}
+      onDelete={remove}
+    />
 
     {#if current}
       <div class="work">
@@ -741,6 +725,8 @@
       </div>
     {/if}
   </section>
+    {/snippet}
+  </NotesSplit>
 
 {#if card}
     <div
@@ -812,9 +798,6 @@
       {/if}
     </div>
   {/if}
-  {#if titlePicker && current}
-    <IconPicker x={titlePicker.x} y={titlePicker.y} value={current.icon} on:pick={(e) => { if (current) setIcon([current.id], e.detail); titlePicker = null; }} on:close={() => (titlePicker = null)} />
-  {/if}
   <input class="hidden" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" bind:this={fileInput} on:change={importFile} />
 </div>
 
@@ -826,44 +809,11 @@
     color: var(--t2);
     font-size: 13px;
   }
-  .arch {
-    margin-left: 6px;
-    font-size: 11px;
-    color: var(--t1);
-  }
   .main {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-  }
-  .bar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 8px;
-    border-bottom: 1px dashed color-mix(in srgb, var(--bg2) 80%, transparent);
-    white-space: nowrap;
-  }
-  .title-ico {
-    flex: 0 0 24px;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    border-radius: 6px;
-    color: var(--t1);
-  }
-  .title-ico:hover {
-    background: color-mix(in srgb, var(--bg2) 70%, transparent);
-    color: var(--t2);
-  }
-  .title {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--hl1);
-    font-weight: 600;
   }
   .icon-btn {
     width: 24px;
@@ -880,28 +830,6 @@
   .icon-btn:hover {
     color: var(--hl1);
     border-color: var(--hl1);
-  }
-  svg {
-    width: 13px;
-    height: 13px;
-    stroke: currentColor;
-    stroke-width: 1.5;
-    stroke-linecap: round;
-  }
-  .modes {
-    display: flex;
-    border: 1px solid var(--bg2);
-    border-radius: 6px;
-    overflow: hidden;
-  }
-  .modes button {
-    padding: 1px 8px;
-    font-size: 11px;
-    color: var(--t1);
-  }
-  .modes button.on {
-    background: var(--hl1);
-    color: var(--bg1);
   }
   .txt {
     font-size: 11px;
@@ -1054,15 +982,6 @@
   .txt.on {
     color: var(--hl1);
   }
-  .count {
-    margin-left: 4px;
-    padding: 0 5px;
-    border-radius: 8px;
-    background: var(--hl1);
-    color: var(--bg1);
-    font-size: 10px;
-    font-weight: 700;
-  }
   .c-empty {
     color: var(--t1);
     font-size: 12px;
@@ -1098,21 +1017,6 @@
   .crumb:hover {
     color: var(--hl1);
     text-decoration: underline;
-  }
-  .sep {
-    margin: 0 5px;
-    color: var(--t1);
-    font-weight: 400;
-  }
-  .space-pick {
-    max-width: 120px;
-    padding: 1px 4px;
-    border: 1px solid var(--bg2);
-    border-radius: 6px;
-    background: var(--bg1);
-    color: var(--t1);
-    font: inherit;
-    font-size: 11px;
   }
   .foot {
     display: flex;
@@ -1298,28 +1202,7 @@
     font-weight: 700;
   }
 
-  @media (max-width: 720px) {
-    /* One row that scrolls sideways, so pin / export / delete stay reachable without wrapping. */
-    .bar {
-      overflow-x: auto;
-      scrollbar-width: none;
-      overscroll-behavior-x: contain;
-    }
-    .bar::-webkit-scrollbar {
-      display: none;
-    }
-    .bar > :global(*) {
-      flex: 0 0 auto;
-    }
-    /* the pane header already shows the note's title */
-    .title {
-      display: none;
-    }
-    .bar .txt {
-      min-height: 28px;
-      padding: 0 6px;
-    }
-  }
+
   .panes {
     position: relative;
   }

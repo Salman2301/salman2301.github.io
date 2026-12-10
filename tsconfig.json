@@ -4,6 +4,8 @@
     "target": "esnext",
     "module": "esnext",
     "resolveJsonModule": true,
+    /** @tsconfig/svelte 5 turns strict on; this code base was written without it. */
+    "strict": false,
     "baseUrl": ".",
     /**
      * Type check JS in `.svelte` and `.js` files by default.

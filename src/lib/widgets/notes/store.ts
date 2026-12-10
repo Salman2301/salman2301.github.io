@@ -198,6 +198,35 @@ export function reorderNotes(ids: string[]) {
   notes.set(list.map((n) => (next.has(n.id) ? { ...n, order: next.get(n.id)! } : n)));
 }
 
+/**
+ * Put notes (in this order, each with its sub-pages) under `parentId`
+ * (missing = top level), from `index` on among `siblings`: the parent's
+ * children as the list shows them. Reads the store fresh, so it can run
+ * right after another change. A note that would land inside itself stays
+ * where it is. Returns the ids that moved.
+ */
+export function placeNotes(
+  ids: string[],
+  parentId: string | undefined,
+  siblings: string[],
+  index: number,
+  /** Whether a note already sits under `parentId` as the list shows it. A note whose real
+   *  parent is hidden (archived, another space) shows at the top level, and moving it
+   *  there must not cut it loose from that parent. Default: its saved parent. */
+  inPlace: (n: Note) => boolean = (n) => (n.parentId || undefined) === parentId,
+): string[] {
+  const moved = ids.filter((id) => {
+    const n = get(notes).find((x) => x.id === id);
+    if (!n || id === parentId) return false;
+    return inPlace(n) || setParent(id, parentId);
+  });
+  if (!moved.length) return moved;
+  const sib = siblings.filter((x) => !moved.includes(x));
+  sib.splice(Math.max(0, Math.min(index, sib.length)), 0, ...moved);
+  reorderNotes(sib);
+  return moved;
+}
+
 export function updateNote(id: string, body: string) {
   notes.update((list) => list.map((n) => (n.id === id && n.body !== body ? { ...n, body, updatedAt: Date.now() } : n)));
 }

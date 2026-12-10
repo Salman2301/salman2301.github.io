@@ -53,10 +53,11 @@ notes = await stored('notes:list');
 check('clearing the task archives its note', notes.find((n) => n.id === linked.id)?.archived > 0, JSON.stringify(notes.map((n) => [n.id, n.archived])));
 // a narrow notes pane hides its list: open it
 if (!(await ev(`!!document.querySelector('.notes .side')`))) { await ev(`document.querySelector('.notes .bar .icon-btn').click()`); await sleep(300); }
-check('the archived note leaves the note list', !(await ev(`[...document.querySelectorAll('.notes .list .item .t')].map((x) => x.textContent)`)).includes('Call Base The Gym'));
+check('the archived note leaves the note list', !(await ev(`[...document.querySelectorAll('.notes .list [data-slot="tree-label"] .t')].map((x) => x.textContent)`)).includes('Call Base The Gym'));
 await ev(`[...document.querySelectorAll('.notes .side-foot button')].find((b) => b.textContent.startsWith('archived')).click()`); await sleep(400);
-check('the archived list shows it', (await ev(`[...document.querySelectorAll('.notes .list .item .t')].map((x) => x.textContent)`)).includes('Call Base The Gym'));
-await ev(`[...document.querySelectorAll('.notes .list .item')].find((b) => b.textContent.includes('Call Base The Gym')).click()`); await sleep(300);
+check('the archived list shows it', (await ev(`[...document.querySelectorAll('.notes .list [data-slot="tree-label"] .t')].map((x) => x.textContent)`)).includes('Call Base The Gym'));
+await ev(`[...document.querySelectorAll('.notes .list [data-slot="tree-label"]')].find((b) => b.textContent.includes('Call Base The Gym')).click()`); await sleep(300);
+check('a row in the archived list opens it', /Call Base The Gym/.test(await ev(`document.querySelector('.notes .bar .title')?.textContent || ''`)), await ev(`document.querySelector('.notes .bar .title')?.textContent`));
 await shot('archived');
 await ev(`[...document.querySelectorAll('.notes .bar button')].find((b) => b.textContent === 'restore').click()`); await sleep(300);
 notes = await stored('notes:list');
