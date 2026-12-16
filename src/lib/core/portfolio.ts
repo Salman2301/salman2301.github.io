@@ -46,10 +46,10 @@ export const PROJECTS: PortfolioProject[] = [
     url: 'https://github.com/Salman2301/vibeboard',
   },
   {
-    id: 'hookflock',
-    name: 'hookflock',
-    tagline: 'the Instagram carousel studio for app founders',
-    url: 'https://hookflock.ascodelabs.com',
+    id: 'wix-apps',
+    name: 'Wix apps',
+    tagline: 'nine small apps on the Wix App Market: printing, site search, sheet tables and more',
+    url: `${SITE_URL}/projects#wix-apps`,
   },
   {
     id: 'terminal',
@@ -67,7 +67,7 @@ export interface PortfolioPost {
 }
 
 export const POSTS: PortfolioPost[] = [
-  { slug: 'vibeboard', title: 'vibeboard: every screen of your app on one board', date: '2028-12-17' },
+  { slug: 'vibeboard', title: 'vibeboard: every screen of your app on one board', date: '2026-12-17' },
   { slug: 'sharekart', title: 'Sharekart: e-commerce meets social media', date: '2024-07-12' },
 ];
 
