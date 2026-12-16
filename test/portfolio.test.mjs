@@ -13,7 +13,8 @@ check('posts are newest first', POSTS.every((p, i) => i === 0 || POSTS[i - 1].da
 check('postUrl points at salman2301.com/blog', postUrl('vibeboard') === 'https://salman2301.com/blog/vibeboard');
 
 const id = (p) => p.id;
-check('findByKey matches exactly, ignoring case', findByKey(PROJECTS, id, 'CrossFitOS')?.id === 'crossfitos');
+check('findByKey matches exactly, ignoring case', findByKey(PROJECTS, id, 'HookFlock')?.id === 'hookflock');
+check('CrossFitOS is not listed', !PROJECTS.some((p) => /crossfit/i.test(p.id + p.name + p.tagline + p.url)));
 check('findByKey accepts a unique prefix', findByKey(PROJECTS, id, 'vibe')?.id === 'vibeboard');
 check('findByKey rejects an empty query', findByKey(PROJECTS, id, '  ') === undefined);
 check('findByKey rejects an unknown name', findByKey(PROJECTS, id, 'nope') === undefined);

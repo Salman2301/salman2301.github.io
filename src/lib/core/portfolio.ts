@@ -45,7 +45,6 @@ export const PROJECTS: PortfolioProject[] = [
     tagline: 'every screen of your app on one board, tied to git; comments become agent tasks',
     url: 'https://github.com/Salman2301/vibeboard',
   },
-  { id: 'crossfitos', name: 'CrossFitOS', tagline: 'gym management software, website and member app', url: 'https://crossfitos.com' },
   {
     id: 'hookflock',
     name: 'hookflock',
@@ -68,7 +67,7 @@ export interface PortfolioPost {
 }
 
 export const POSTS: PortfolioPost[] = [
-  { slug: 'vibeboard', title: 'vibeboard: every screen of your app on one board', date: '2026-12-17' },
+  { slug: 'vibeboard', title: 'vibeboard: every screen of your app on one board', date: '2028-12-17' },
   { slug: 'sharekart', title: 'Sharekart: e-commerce meets social media', date: '2024-07-12' },
 ];
 

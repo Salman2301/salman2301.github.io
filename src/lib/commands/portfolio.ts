@@ -47,7 +47,7 @@ const commands: CommandDef[] = [
   {
     name: 'projects',
     aliases: ['work'],
-    description: 'what I build: vibeboard, CrossFitOS, hookflock and more. "projects vibeboard" opens one',
+    description: 'what I build: vibeboard, hookflock and more. "projects vibeboard" opens one',
     usage: 'projects [<name>]',
     group: 'general',
     complete: (args) => (args.length <= 1 ? PROJECTS.map((p) => p.id) : []),

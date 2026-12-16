@@ -28,7 +28,7 @@
   </p>
   <p class="gap">
     I am currently working as a <span class="hl">full stack developer</span> at
-    <a href="https://www.montotech.com/" target="_blank" rel="noopener noreferrer">Monto</a>.
+    <a href="https://buildway.ai/" target="_blank" rel="noopener noreferrer">Buildway AI</a>.
   </p>
   <p class="label">Social links:</p>
   <div class="links">
