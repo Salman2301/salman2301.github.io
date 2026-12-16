@@ -67,6 +67,7 @@ export interface PortfolioPost {
 }
 
 export const POSTS: PortfolioPost[] = [
+  { slug: 'first-eval-by-hand', title: 'How I built my first eval by hand', date: '2026-12-17' },
   { slug: 'vibeboard', title: 'vibeboard: every screen of your app on one board', date: '2026-12-17' },
   { slug: 'sharekart', title: 'Sharekart: e-commerce meets social media', date: '2024-07-12' },
 ];
