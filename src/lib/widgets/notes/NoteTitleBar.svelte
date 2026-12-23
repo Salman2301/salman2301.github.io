@@ -1,10 +1,10 @@
 <script lang="ts">
   // The bar above the editor: list toggle, icon, breadcrumb, view mode,
-  // space and the note's actions, from UI SDK parts. In a narrow pane the
-  // actions (and below that the mode and space too) fold into a "…" Menu.
+  // space, from UI SDK parts. The note's actions live in a "…" Menu; in a
+  // narrow pane the mode and space fold into it too.
   import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle, createConfirm } from '@ui-sdk/svelte/alert-dialog';
   import { Button } from '@ui-sdk/svelte/button';
-  import { Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger } from '@ui-sdk/svelte/menu';
+  import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger } from '@ui-sdk/svelte/menu';
   import { Popover, PopoverContent, PopoverTrigger, createPopoverController } from '@ui-sdk/svelte/popover';
   import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from '@ui-sdk/svelte/segmented-control';
   import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui-sdk/svelte/select';
@@ -15,6 +15,7 @@
   import IconPicker from './IconPicker.svelte';
   import NoteIcon from './NoteIcon.svelte';
   import TipButton from './TipButton.svelte';
+  import { LINE_ICONS } from './icons';
   import { fullTitleOf, notes, noteSpace, setIcon, type Note } from './store';
 
   type Mode = 'live' | 'source' | 'read';
@@ -60,6 +61,15 @@
     if (await confirmDelete({ id, title: fullTitleOf(current) })) onDelete(id);
   }
 
+  const ICON = {
+    pin: LINE_ICONS.pin,
+    archive: LINE_ICONS.archive,
+    restore: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
+    comments: 'M4 5h16v11H9l-5 4z',
+    download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+    trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  };
+
   function runMore(v: string) {
     if (v === 'pin') onPin();
     else if (v === 'archive') onArchive(true);
@@ -70,6 +80,10 @@
     else if (v.startsWith('move:')) onMove(v.slice(5));
   }
 </script>
+
+{#snippet mi(d: string)}
+  <MenuItemIcon class="mi"><svg viewBox="0 0 24 24" aria-hidden="true"><path {d} /></svg></MenuItemIcon>
+{/snippet}
 
 <div class="bar" bind:this={barEl} bind:clientWidth={barW}>
   <Toolbar class="bar-tools" aria-label="Note list">
@@ -115,22 +129,10 @@
         {#each $projects as p (p.id)}<SelectItem value={p.id}>{p.name}</SelectItem>{/each}
       </SelectContent>
     </Select>
-    <Toolbar class="bar-tools bar-acts" aria-label="Note actions">
-      {#if current.archived}
-        <TipButton {tip} hint="Put it back in the note list" class="txt" onclick={() => onArchive(false)}>restore</TipButton>
-      {:else}
-        <TipButton {tip} hint="Pin to the top" class="txt" aria-pressed={!!current.pinned} onclick={onPin}>{current.pinned ? 'unpin' : 'pin'}</TipButton>
-        <TipButton {tip} hint="Move it out of the list, to the archived notes" class="txt" onclick={() => onArchive(true)}>archive</TipButton>
-      {/if}
-      <TipButton {tip} hint="Comments on this note. Select text and press Mod+Alt+M to add one" class="txt {showComments ? 'on' : ''}" aria-pressed={showComments} onclick={onComments}
-        >comments{#if openComments}<span class="count">{openComments}</span>{/if}</TipButton
-      >
-      <TipButton {tip} hint="Download as .md" class="txt" onclick={onExport}>export</TipButton>
-      <TipButton {tip} hint="Delete this note" class="txt danger" onclick={askDelete}>delete</TipButton>
-    </Toolbar>
     <Menu container={popupRoot} onAction={runMore}>
-      <MenuTrigger class="bar-more icon-btn" aria-label="More actions" title="More actions">
+      <MenuTrigger class="bar-more icon-btn" aria-label={openComments ? `More actions, ${openComments} open comments` : 'More actions'} title="More actions">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01" /></svg>
+        {#if openComments}<span class="count" aria-hidden="true">{openComments}</span>{/if}
       </MenuTrigger>
       <MenuContent class="pop-menu" align="end">
         {#if compact}
@@ -146,15 +148,15 @@
           <MenuSeparator />
         {/if}
         {#if current.archived}
-          <MenuItem value="restore">Restore</MenuItem>
+          <MenuItem value="restore">{@render mi(ICON.restore)}Restore</MenuItem>
         {:else}
-          <MenuItem value="pin">{current.pinned ? 'Unpin' : 'Pin'}</MenuItem>
-          <MenuItem value="archive">Archive</MenuItem>
+          <MenuItem value="pin">{@render mi(ICON.pin)}{current.pinned ? 'Unpin' : 'Pin'}</MenuItem>
+          <MenuItem value="archive">{@render mi(ICON.archive)}Archive</MenuItem>
         {/if}
-        <MenuItem value="comments">{showComments ? 'Hide comments' : 'Comments'}{openComments ? ` (${openComments})` : ''}</MenuItem>
-        <MenuItem value="export">Export .md</MenuItem>
+        <MenuItem value="comments">{@render mi(ICON.comments)}{showComments ? 'Hide comments' : 'Comments'}{openComments ? ` (${openComments})` : ''}</MenuItem>
+        <MenuItem value="export">{@render mi(ICON.download)}Export .md</MenuItem>
         <MenuSeparator />
-        <MenuItem value="delete" destructive>Delete…</MenuItem>
+        <MenuItem value="delete" destructive>{@render mi(ICON.trash)}Delete…</MenuItem>
       </MenuContent>
     </Menu>
   {/if}

@@ -21,6 +21,7 @@ const runCmd = async (line) => { await ev(`(() => { const i = document.querySele
 const LABELS = `.notes .side .tree.pages [data-slot="tree-label"]`;
 const rows = () => ev(`[...document.querySelectorAll('${LABELS}')].map((l) => (l.style.getPropertyValue('--depth') || '0') + ':' + l.querySelector('.t').textContent.trim())`);
 const stored = () => ev(`JSON.parse(localStorage.getItem('s2301:notes:list'))`);
+const barMenu = async (txt) => { await ev(`document.querySelector('.notes .bar .bar-more').click()`); await sleep(300); await ev(`[...document.querySelectorAll('.notes [data-slot="menu-content"][data-open] [data-slot="menu-item"]')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(txt)})).click()`); await sleep(300); };
 const click = (sel) => ev(`document.querySelector(${JSON.stringify(sel)})?.click()`);
 
 await runCmd('open notes');
@@ -65,7 +66,7 @@ check('the first page cannot nest', !(await stored()).find((n) => n.id === 'a')?
 
 // delete a parent: its sub-pages move up
 await openRow('Beta'); await sleep(400);
-await click('.notes .bar .bar-acts .danger'); await sleep(400);
+await barMenu('Delete'); await sleep(100);
 check('the title bar asks before deleting', !!(await ev(`!!document.querySelector('.notes [data-slot="alert-dialog-content"][data-open]')`)) && (await stored()).some((n) => n.id === 'b'));
 await click('.notes [data-slot="alert-dialog-content"][data-open] .dlg-btn.danger'); await sleep(600);
 list = await stored();

@@ -59,7 +59,8 @@ check('the archived list shows it', (await ev(`[...document.querySelectorAll('.n
 await ev(`[...document.querySelectorAll('.notes .list [data-slot="tree-label"]')].find((b) => b.textContent.includes('Call Base The Gym')).click()`); await sleep(300);
 check('a row in the archived list opens it', /Call Base The Gym/.test(await ev(`document.querySelector('.notes .bar .title')?.textContent || ''`)), await ev(`document.querySelector('.notes .bar .title')?.textContent`));
 await shot('archived');
-await ev(`[...document.querySelectorAll('.notes .bar button')].find((b) => b.textContent === 'restore').click()`); await sleep(300);
+const barMenu = async (txt) => { await ev(`document.querySelector('.notes .bar .bar-more').click()`); await sleep(300); await ev(`[...document.querySelectorAll('.notes [data-slot="menu-content"][data-open] [data-slot="menu-item"]')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(txt)})).click()`); await sleep(300); };
+await barMenu('Restore');
 notes = await stored('notes:list');
 check('restore brings it back', !notes.find((n) => n.id === linked.id)?.archived);
 
