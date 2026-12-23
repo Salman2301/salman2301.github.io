@@ -11,8 +11,8 @@
  * - everything else (radio streams, embeds, news): straight to the network
  */
 
-const VERSION = 'b91c2270c14d';
-const PRECACHE = /** @type {string[]} */ (["/","/assets/index-mOqcA-0I.js","/assets/LiveEditor-BiWkDAsh.js","/assets/code-tUcfbRPG.js","/assets/sheet-presentation-BOJ4tkQ4.js","/assets/LiveEditor-D5v5BMBz.css","/assets/index-CXFwIamu.css","/book/the-crab-inside-you.jpg","/css/global.css","/favicon.ico","/icons/apple-touch-icon.png","/icons/icon-192.png","/icons/icon-512.png","/icons/icon.svg","/icons/maskable-512.png","/manifest.webmanifest"]);
+const VERSION = '395b8122e3e1';
+const PRECACHE = /** @type {string[]} */ (["/","/assets/index-DbPbx288.js","/assets/LiveEditor-ChKgjgzC.js","/assets/code-Djv33Cuy.js","/assets/sheet-presentation-fJzOux9k.js","/assets/LiveEditor-D5v5BMBz.css","/assets/index-D5jGth9w.css","/book/the-crab-inside-you.jpg","/css/global.css","/favicon.ico","/icons/apple-touch-icon.png","/icons/icon-192.png","/icons/icon-512.png","/icons/icon.svg","/icons/maskable-512.png","/manifest.webmanifest"]);
 const CACHE = `s2301-${VERSION}`;
 const FONTS = 's2301-fonts';
 
