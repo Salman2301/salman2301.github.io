@@ -48,6 +48,10 @@ r = await c.call('create_note', { body: '# Trip\n\nLeave on [@date: 2026-11-20]'
 check('list_reminders sees task dates and note dates', r.ok?.reminders?.some((x) => x.kind === 'note' && x.day === '2026-11-20') && r.ok.reminders.some((x) => /Pay rent/.test(x.what)), JSON.stringify(r));
 r = await c.call('search', { query: 'trip' }); check('search finds a task and a note', r.ok?.results?.some((x) => x.kind === 'task') && r.ok.results.some((x) => x.kind === 'note'), JSON.stringify(r));
 r = await c.call('complete_task', { task: 5 }); check('ticking a repeating task moves it on', r.ok?.task?.done === false && r.ok.task.due > '2026-12-01', JSON.stringify(r));
+r = await c.call('complete_task', { task: 2 }); d = disk().data['tasks:list'];
+check('ticking a parent ticks its sub-tasks', [2, 3, 4].every((n) => d.find((t) => t.no === n)?.done && d.find((t) => t.no === n).doneAt > 0), JSON.stringify(d));
+r = await c.call('complete_task', { task: 2, done: false }); d = disk().data['tasks:list'];
+check('opening a parent again leaves its sub-tasks ticked', !d.find((t) => t.no === 2).done && d.find((t) => t.no === 3).done && d.find((t) => t.no === 4).done, JSON.stringify(d));
 r = await c.call('delete_task', { task: 2 }); check('delete_task', r.ok?.deleted?.subtasksDeleted === 2 && disk().data['tasks:list'].length === 2, JSON.stringify(r));
 r = await c.call('undo_delete'); check('undo_delete writes it back', r.ok?.restored && disk().data['tasks:list'].length === 5, JSON.stringify(r));
 r = await c.call('add_space', { name: 'Work' }); r = await c.call('update_task', { task: 1, space: 'Work', notes: 'hello' }); check('spaces and update_task', r.ok?.updated?.space === 'Work' && disk().data['tasks:projects'].length === 2, JSON.stringify(r));

@@ -347,19 +347,42 @@ const snapshot = (s: WorkspaceState): TabData => ({
   maximized: s.maximized,
 });
 
-/** Make another tab the active one. Its layout moves to the top level. */
-export function switchTab(id: string) {
-  workspace.update((s) => {
-    if (s.active === id || !s.tabs.some((t) => t.id === id)) return s;
-    const tabs = s.tabs.map((t) => {
-      if (t.id === s.active) return { ...bare(t), data: snapshot(s) };
-      if (t.id === id) return bare(t);
-      return t;
-    });
-    const data = s.tabs.find((t) => t.id === id)?.data;
-    if (!data) return s;
-    return { ...s, ...data, tabs, active: id };
+/**
+ * The same workspace with another tab active: its layout moves to the top
+ * level. Unchanged when there is no such tab. Takes a stored workspace too
+ * (a synced copy), so it checks the shape instead of trusting it.
+ */
+export function withActiveTab<T>(s: T, id: string): T {
+  const w = s as unknown as WorkspaceState;
+  if (!w || typeof w !== 'object' || !Array.isArray(w.tabs) || w.active === id) return s;
+  const data = w.tabs.find((t) => t?.id === id)?.data;
+  if (!isValidData(data)) return s;
+  const tabs = w.tabs.map((t) => {
+    if (t.id === w.active) return { ...bare(t), data: snapshot(w) };
+    if (t.id === id) return bare(t);
+    return t;
   });
+  return { ...w, ...data, tabs, active: id } as unknown as T;
+}
+
+/**
+ * A synced copy of the workspace, kept on the tab `here` is showing. The copy
+ * carries the tab that was open on the device that wrote it; tabs and their
+ * layouts still come from it. A tab the copy does not have yet (opened here
+ * since the last sync) is added to it, so this browser stays on it either way.
+ */
+export function keepOpenTab<T>(copy: T, here: WorkspaceState): T {
+  const w = copy as unknown as WorkspaceState;
+  if (!w || typeof w !== 'object' || !Array.isArray(w.tabs) || !isValidData(w)) return copy;
+  if (w.tabs.some((t) => t?.id === here.active)) return withActiveTab(copy, here.active);
+  const mine = here.tabs.find((t) => t.id === here.active);
+  if (!mine) return copy;
+  return withActiveTab({ ...w, tabs: [...w.tabs, { ...bare(mine), data: snapshot(here) }] } as unknown as T, here.active);
+}
+
+/** Make another tab the active one. */
+export function switchTab(id: string) {
+  workspace.update((s) => withActiveTab(s, id));
 }
 
 /** Open a new tab after the active one, with one terminal, and switch to it. */

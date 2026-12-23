@@ -5,6 +5,7 @@ import { notify } from './notify';
 import { isInstalled } from './pwa';
 import { setStatus } from './status';
 import { onStorageChange, persisted } from './storage';
+import { keepOpenTab, workspace } from './workspace';
 
 /**
  * Sync: everything this site keeps (the same data as a backup) is written to
@@ -259,6 +260,14 @@ export async function push(ask = true, auto = false): Promise<void> {
   setStatus('sync', null);
 }
 
+const WORKSPACE_KEY = 'workspace:v1';
+
+/** A pulled copy, kept on the tab this browser is showing. */
+function keepTab(b: Backup): Backup {
+  if (!(WORKSPACE_KEY in b.data)) return b;
+  return { ...b, data: { ...b.data, [WORKSPACE_KEY]: keepOpenTab(b.data[WORKSPACE_KEY], get(workspace)) } };
+}
+
 /** Replace this browser's data with the folder's file, then reload. */
 export async function pull(ask = true): Promise<void> {
   if (kindOf(get(syncState)) === 'cloud') return pullCloud();
@@ -271,7 +280,7 @@ export async function pull(ask = true): Promise<void> {
     return;
   }
   restoring = true;
-  restore(found.backup);
+  restore(keepTab(found.backup));
   try {
     // storage is frozen once restore starts: write the sync state by hand
     localStorage.setItem('s2301:sync:folder', JSON.stringify(next));
@@ -321,7 +330,7 @@ async function pullCloud(): Promise<void> {
     return;
   }
   restoring = true;
-  restore(remote.doc);
+  restore(keepTab(remote.doc));
   try {
     // storage is frozen once restore starts: write the sync state by hand
     localStorage.setItem('s2301:sync:folder', JSON.stringify({ ...get(syncState), ...next }));

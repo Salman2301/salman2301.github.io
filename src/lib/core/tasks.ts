@@ -328,8 +328,10 @@ export function moveTask(id: string, projectId: string) {
 }
 
 /**
- * Tick a task off, or back on. A repeating task is not finished: it moves
- * to its next due date, and its sub-tasks open again for the next round.
+ * Tick a task off, or back on. Ticking a task off ticks off its sub-tasks
+ * too; opening it again leaves them as they are. A repeating task is not
+ * finished: it moves to its next due date, and its sub-tasks open again for
+ * the next round.
  */
 export function toggleTask(id: string) {
   const task = get(tasks).find((t) => t.id === id);
@@ -346,13 +348,25 @@ export function toggleTask(id: string) {
     notify(`#${task.no} done, next ${friendlyDate(due)}`, { body: `repeats ${task.repeat}`, tone: 'success' });
     return;
   }
-  tasks.update((list) =>
-    list.map((t) => (t.id === id ? { ...t, done: !t.done, doneAt: !t.done ? Date.now() : undefined } : t)),
-  );
-  if (get(activeTaskId) === id) {
-    const t = get(tasks).find((x) => x.id === id);
-    if (t?.done) activeTaskId.set(null);
+  const checking = !!task && !task.done;
+  // Ticking a parent ticks off every open sub-task under it too.
+  const ids = new Set([id]);
+  if (checking) {
+    const list = get(tasks);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const t of list) if (t.parentId && ids.has(t.parentId) && !ids.has(t.id)) (ids.add(t.id), (grew = true));
+    }
   }
+  const now = Date.now();
+  tasks.update((list) =>
+    list.map((t) => {
+      if (t.id === id) return { ...t, done: checking, doneAt: checking ? now : undefined };
+      if (ids.has(t.id) && !t.done) return { ...t, done: true, doneAt: now };
+      return t;
+    }),
+  );
+  if (checking && ids.has(get(activeTaskId) ?? '')) activeTaskId.set(null);
 }
 
 /** Remove a task and its sub-tasks. */
